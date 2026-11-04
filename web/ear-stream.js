@@ -35,15 +35,15 @@ function chainFor(preset, sr) {
   if (!PRESETS[preset]) throw new Error(`unknown preset ${preset}`);
   return PRESETS[preset].biquads.map(([kind, f0, q, db]) => {
     const [b, a] = rbj(kind, f0, q, db, sr);
-    return { b, a, x1: 0, x2: 0, y1: 0, y2: 0 };
+    return { b0: b[0], b1: b[1], b2: b[2], a1: a[1], a2: a[2], x1: 0, x2: 0, y1: 0, y2: 0 };
   });
 }
 
-// Direct form I, accumulated in the order of ear.js's lfilter.
+// Direct form I, accumulated in the order of ear.js's lfilter. Allocation-free.
 function runChain(chain, x) {
-  for (const s of chain) {
-    const [b0, b1, b2] = s.b, [, a1, a2] = s.a;
-    const y = b0 * x + b1 * s.x1 + b2 * s.x2 - a1 * s.y1 - a2 * s.y2;
+  for (let i = 0; i < chain.length; i++) {
+    const s = chain[i];
+    const y = s.b0 * x + s.b1 * s.x1 + s.b2 * s.x2 - s.a1 * s.y1 - s.a2 * s.y2;
     s.x2 = s.x1; s.x1 = x; s.y2 = s.y1; s.y1 = y;
     x = y;
   }
@@ -61,52 +61,68 @@ export class Renderer {
 
   // specs: [{ azimuthDeg, distanceM, gainDb?, preset? }]. Sources are matched by index; a surviving source
   // glides to its new parameters, a new one starts at them, a dropped one is removed at once.
+  // Preset changes crossfade the speaker chains over RAMP_S on their own counter (xk), independent of the
+  // parameter ramp (k), so moving a source mid-fade does not disturb the fade. A preset change that arrives
+  // mid-fade is queued (latest wins) and starts when the running fade finishes: never a discontinuity.
   setSources(specs) {
     this.src = specs.map((spec, i) => {
       const to = targets(spec, this.sr), preset = spec.preset ?? "studio", s = this.src[i];
       if (!s) {
-        return { preset, chain: chainFor(preset, this.sr), prev: null, from: to, to, cur: to.slice(), k: this.rampN,
+        return { preset, chain: chainFor(preset, this.sr), prev: null, queued: null, xk: 0,
+                 from: to, to, cur: to.slice(), k: this.rampN,
                  ring: [new Float64Array(this.ringLen), new Float64Array(this.ringLen)], w: 0, x1: [0, 0], y1: [0, 0] };
       }
       s.from = s.cur.slice(); s.to = to; s.k = 0;
-      if (preset !== s.preset) { s.prev = s.chain; s.chain = chainFor(preset, this.sr); s.preset = preset; }
+      if (s.prev) s.queued = preset !== s.preset ? preset : null;      // fading: queue (or cancel the queue)
+      else if (preset !== s.preset) this._startFade(s, preset);
       return s;
     });
   }
 
+  _startFade(s, preset) {
+    s.prev = s.chain; s.chain = chainFor(preset, this.sr); s.preset = preset; s.xk = 0; s.queued = null;
+  }
+
   // inputs: one Float32Array/Float64Array per source, each outL.length samples. Overwrites outL / outR.
+  // Allocation-free (runs in the AudioWorklet).
   process(inputs, outL, outR) {
-    const n = outL.length, N = this.rampN, mask = this.ringLen - 1, sr = this.sr;
-    if (inputs.length !== this.src.length) throw new Error("Renderer.process: inputs do not match sources");
+    const n = outL.length, N = this.rampN, mask = this.ringLen - 1, sr = this.sr, src = this.src;
+    if (inputs.length !== src.length) throw new Error("Renderer.process: inputs do not match sources");
     outL.fill(0); outR.fill(0);
-    this.src.forEach((s, si) => {
-      const x = inputs[si], { from, to, cur } = s;
+    for (let si = 0; si < src.length; si++) {
+      const s = src[si], x = inputs[si], from = s.from, to = s.to, cur = s.cur, x1 = s.x1, y1 = s.y1, ring0 = s.ring[0], ring1 = s.ring[1];
       for (let u = 0; u < n; u++) {
         if (s.k < N) {
           s.k++;
-          if (s.k === N) { for (let j = 0; j < 9; j++) cur[j] = to[j]; s.prev = null; }
+          if (s.k === N) { for (let j = 0; j < 9; j++) cur[j] = to[j]; }
           else { const t = s.k / N; for (let j = 0; j < 9; j++) cur[j] = from[j] + (to[j] - from[j]) * t; }
         }
         // speaker colouration, crossfaded from the old preset while one is changing
         let v = runChain(s.chain, x[u]);
-        if (s.prev) { const pv = runChain(s.prev, x[u]); v = pv + (v - pv) * (s.k / N); }
+        if (s.prev !== null) {
+          const pv = runChain(s.prev, x[u]);
+          s.xk++;
+          v = pv + (v - pv) * (s.xk / N);
+          if (s.xk >= N) { s.prev = null; if (s.queued !== null) this._startFade(s, s.queued); }
+        }
         const pos = s.w++;
         for (let e = 0; e < 2; e++) {
-          const o = 1 + 4 * e;
-          const y = cur[o] * v + cur[o + 1] * s.x1[e] - cur[o + 2] * s.y1[e];  // head shadow, one pole / one zero
-          s.x1[e] = v; s.y1[e] = y;
-          const ring = s.ring[e];
+          const o = 1 + 4 * e, ring = e ? ring1 : ring0;
+          const y = cur[o] * v + cur[o + 1] * x1[e] - cur[o + 2] * y1[e];  // head shadow, one pole / one zero
+          x1[e] = v; y1[e] = y;
           ring[pos & mask] = y;
           const D = cur[o + 3] * sr, i = Math.floor(D), f = D - i;  // fractional delay, linear interpolation
           const val = (1 - f) * ring[(pos - i) & mask] + f * ring[(pos - i - 1) & mask];
-          (e ? outR : outL)[u] += cur[0] * val;
+          if (e) outR[u] += cur[0] * val; else outL[u] += cur[0] * val;
         }
       }
-    });
+    }
   }
 }
 
 // ---------------------------------------------------------------- CochleaStream
+//
+// Worker-side: allocates per push (frame arrays, cue windows). Not for the AudioWorklet.
 
 // Growable window onto a sample stream: absolute indices [off, off + len); data before `keep` is dropped
 // when space is needed. reserve(n) hands out the next n slots to write into, commit(n) accepts them.
@@ -188,9 +204,11 @@ export class CochleaStream {
   //   phon  [left, right] Float64Array of the new frames' loudness
   //   itdS, ildDb, prominence: per channel, Float64Array over the cue windows completed (empty if cues:false);
   //         a window completes maxLag samples after its end (the right ear's lag lookahead)
-  //   splDb [left, right]: level of this block
+  //   splDb [left, right]: level of this block; [NaN, NaN] for an empty block (and from flush())
+  // Throws after flush().
   push(left, right) {
     const n = left.length;
+    if (this.flushed) throw new Error("CochleaStream.push: stream was flushed");
     if (right.length !== n) throw new Error("CochleaStream.push: left and right differ in length");
     const on = this.cuesOn;
     const l = this._ear(0, left, on && this.lb, on && this.lh);
@@ -208,6 +226,7 @@ export class CochleaStream {
   // End of stream: completes the cue windows still waiting on the zero padding past the last sample, as
   // offline cues() does. (A trailing partial 10 ms frame is dropped, as offline.) Call once.
   flush() {
+    this.flushed = true;
     if (this.cuesOn && !this.padded) {
       for (const b of this.rp) { b.reserve(this.win.maxLag).fill(0); b.commit(this.win.maxLag); }
       this.padded = true;

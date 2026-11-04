@@ -113,6 +113,60 @@ const tests = {
     assert.ok(maxJump <= bound * (1 + 1e-9), `jump ${maxJump} > ramp ${bound}`);
     console.log(`  clampAndSmooth: max jump ${maxJump.toExponential(3)} vs ramp bound ${bound.toExponential(3)}`);
   },
+  presetFadeSurvivesMoves() {
+    const sr = EAR_SR, N = Math.round(RAMP_S * sr), dc = 0.5, B = 64;
+    const spec = (az, d, preset) => [{ azimuthDeg: az, distanceM: d, preset, gainDb: 0 }];
+    const mk = () => { const r = new Renderer(sr); r.setSources(spec(0, 1, "studio")); return r; };
+    const out = [];
+    const run = (r, n) => { for (let i = 0; i < n; i += B) { const l = new Float64Array(B), rr = new Float64Array(B); r.process([new Float32Array(B).fill(dc)], l, rr); out.push(...l); } };
+    const maxJump = (from) => { let m = 0; for (let i = from; i < out.length; i++) m = Math.max(m, Math.abs(out[i] - out[i - 1])); return m; };
+    // (a) preset change, then azimuth + distance change 256 samples (~6 ms) later, inside the fade
+    let r = mk(); run(r, 4416); const base = out.length;
+    r.setSources(spec(0, 1, "subwoofer")); run(r, 256);
+    const xk0 = r.src[0].xk;
+    r.setSources(spec(40, 2, "subwoofer"));
+    assert.equal(r.src[0].xk, xk0, "(a) a move does not restart the crossfade");
+    assert.ok(r.src[0].prev, "(a) the old chain is kept until the fade ends");
+    run(r, 4416);
+    assert.equal(r.src[0].prev, null, "(a) fade completed");
+    const fresh = new Renderer(sr); fresh.setSources(spec(40, 2, "subwoofer"));
+    const fl = new Float64Array(8820), fr = new Float64Array(8820); fresh.process([new Float32Array(8820).fill(dc)], fl, fr);
+    assert.ok(Math.abs(out[out.length - 1] - fl[8819]) < 1e-6, "(a) fade completes at the new preset and position");
+    // bound: the level change (1 m -> 2 m gain halves) over one ramp, plus the preset difference over one ramp
+    const ja = maxJump(base), bound = (dc + Math.max(...out.slice(base).map(Math.abs))) / N * 1.5;
+    assert.ok(ja <= bound, `(a) jump ${ja} > ${bound}`);
+    // (b) two preset changes within one ramp
+    out.length = 0; r = mk(); run(r, 4416);
+    const base2 = out.length;
+    r.setSources(spec(0, 1, "subwoofer")); run(r, 256);
+    r.setSources(spec(0, 1, "horn")); run(r, 256);
+    r.setSources(spec(0, 1, "studio"));
+    assert.ok(r.src[0].prev && r.src[0].queued === "studio", "(b) second change is queued behind the running fade");
+    run(r, 4416);
+    assert.ok(out.every(Number.isFinite));
+    const jb = maxJump(base2), boundB = 2 * dc / N * 1.5;
+    assert.ok(jb <= boundB, `(b) jump ${jb} > ${boundB}`);
+    assert.ok(Math.abs(out[out.length - 1] - dc) < 1e-6, "(b) ends at the last preset (studio = pass-through)");
+    console.log(`  presetFade: jump (a) ${ja.toExponential(2)} <= ${bound.toExponential(2)}; (b) ${jb.toExponential(2)} <= ${boundB.toExponential(2)}`);
+  },
+
+  processDoesNotAllocate() {
+    const r = new Renderer(EAR_SR);
+    r.setSources([{ azimuthDeg: 30, distanceM: 2, preset: "laptop" }, { azimuthDeg: -50, distanceM: 3, preset: "horn" }]);
+    const ins = [new Float32Array(128).fill(0.1), new Float32Array(128).fill(0.1)], l = new Float64Array(128), rr = new Float64Array(128);
+    for (let i = 0; i < 2000; i++) r.process(ins, l, rr);  // warm up
+    globalThis.gc?.();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 10000; i++) r.process(ins, l, rr);
+    const grew = process.memoryUsage().heapUsed - before;
+    console.log(`  process x10000: heap grew ${grew} bytes${globalThis.gc ? "" : " (run with --expose-gc for a tight check)"}`);
+    assert.ok(grew < 1e6, `heap grew ${grew}`);
+  },
+
+  pushAfterFlushThrows() {
+    const s = new CochleaStream(EAR_SR); s.flush();
+    assert.throws(() => s.push(new Float32Array(4), new Float32Array(4)), /flushed/);
+  },
 };
 
 let fail = 0;
