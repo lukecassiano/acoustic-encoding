@@ -18,7 +18,13 @@ export const SIGMA = 0.08; // Gaussian width of a channel on the 0..1 axis (assu
 // showed "a clear contralaterality in auditory cortex, with a contralaterality index
 // (contralateral activity divided by the sum of contralateral and ipsilateral activity)
 // of 67%." That index is exactly the gain: contra = 0.67, ipsi = 1 - 0.67 = 0.33.
-// (MEG gave 55%; fMRI used here.) The index is empirical; applying it per vertex is assumed.
+// (MEG gave 55%; fMRI used here.)
+// ASSUMED, beyond the source: (1) the 67% is an aggregate over auditory cortex (fMRI
+// activation), not Heschl's gyrus specifically; applying it to HG vertices is an assumption.
+// (2) It was measured for MONAURAL stimuli (the same study found little or no
+// contralaterality, index 51%, for binaural stimuli perceived as lateralized).
+// sensoryWeights applies the gain to each ear's envelope separately and sums them, i.e. it
+// assumes linear superposition for binaural input, which the source does not test.
 export const CONTRA_GAIN = 0.67;
 
 export function rasToWeb(ras) {
@@ -71,6 +77,10 @@ export function hgAxis(pial, vertexRegion, nLeft) {
   return { left: side(0), right: side(1), n: nTot };
 }
 
+// Returns Float32Array(nVertices), zero outside HG. Output is UNNORMALISED: at a vertex it is
+// sum_c (gL*envL[c] + gR*envR[c]) * exp(-(pos - c/(N_CH-1))^2 / (2 SIGMA^2)); the Gaussian sum
+// is about SIGMA*sqrt(2*pi)*(N_CH-1) ~ 6.2 for a flat envelope, so values are ~6x the envelope.
+// The consumer (Task 9) must normalise/scale for display; this function does not.
 export function sensoryWeights(envL, envR, axis, contraGain = CONTRA_GAIN) {
   const nV = axis.n ?? Math.max(0, ...axis.left.idx, ...axis.right.idx) + 1;
   const out = new Float32Array(nV);
