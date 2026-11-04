@@ -26,17 +26,19 @@ function makeReadout({ coefScale = 1, bootSign = 1, nBoot = 20 } = {}) {
     xbar_train_mean: new Array(340).fill(0), design_names: Array.from({ length: 340 }, (_, c) => `f${c % 60}@${1 + Math.floor(c / 60)}`),
   };
 }
+const SRC = [{ azimuthDeg: 0, distanceM: 1, preset: "studio", gainDb: 0 }];
+const CTX = { xbar: Float64Array.from({ length: 340 }, (_, c) => Math.cos(c)), wRegion: Float32Array.from({ length: 340 * R }, (_, i) => Math.sin(i)) };
 const x0 = () => Float64Array.from({ length: NFULL }, (_, j) => (j < 66 ? 1 : 1.5));
 const tests = {};
 const test = (name, fn) => { tests[name] = fn; };
 
 test("readoutRefusesShortClip", () => {
   const ro = makeReadout();
-  assert.ok(outOfEvidence(ro, x0(), ro.config, 8).includes(NOTICE_SHORT));
-  assert.deepEqual(outOfEvidence(ro, x0(), ro.config, 9.0), []);
+  assert.ok(outOfEvidence(ro, x0(), SRC, 8).includes(NOTICE_SHORT));
+  assert.deepEqual(outOfEvidence(ro, x0(), SRC, 9.0), []);
   let called = 0;
   const deps = { designRows: () => { called++; return []; }, pageFeatures: () => { called++; } };
-  const res = readClip({ feats: {}, l1: new Float64Array(66), clipSec: 8, readout: ro, bundle: { meta: {}, wRegion: new Float32Array(0) }, config: ro.config }, deps);
+  const res = readClip({ feats: {}, l1: new Float64Array(66), clipSec: 8, readout: ro, bundle: { meta: {}, wRegion: new Float32Array(0) }, sources: SRC }, deps);
   assert.equal(res.status, "too_short");
   assert.deepEqual(res.notices, [NOTICE_SHORT]);
   assert.equal(called, 0);
@@ -50,18 +52,21 @@ test("outOfEvidenceFlagsRange", () => {
   ro.train_min = new Array(NFULL).fill(0.02); // silence: L1 envelopes and loudness are at/near zero
   const x = x0();
   for (let j = 0; j < 66; j++) x[j] = 0;
-  const out = outOfEvidence(ro, x, ro.config, 15);
+  const out = outOfEvidence(ro, x, SRC, 15);
   assert.equal(out.length, 1);
   assert.match(out[0], /outside the range/);
-  assert.deepEqual(outOfEvidence(ro, x0(), ro.config, 15), []);
-  assert.equal(outOfEvidence(ro, x0(), { ...ro.config, azimuth: 30 }, 15).length, 1);
-  assert.equal(outOfEvidence(ro, x0(), [ro.config, ro.config], 15).length, 1);
-  assert.equal(outOfEvidence(ro, x0(), { ...ro.config, preset: "horn" }, 15).length, 1);
+  assert.deepEqual(outOfEvidence(ro, x0(), SRC, 15), []);
+  assert.equal(outOfEvidence(ro, x0(), [{ ...SRC[0], azimuthDeg: 30 }], 15).length, 1);
+  assert.equal(outOfEvidence(ro, x0(), [SRC[0], SRC[0]], 15).length, 1);
+  assert.deepEqual(outOfEvidence(ro, x0(), [], 15), ["No speaker is playing."]);
+  assert.deepEqual(outOfEvidence(ro, x0(), [{ ...SRC[0], azimuthDeg: -0.4, distanceM: 1.005, gainDb: 0.005 }], 15), []);
+  assert.equal(outOfEvidence(ro, x0(), [{ ...SRC[0], azimuthDeg: -2 }], 15).length, 1);
+  assert.equal(outOfEvidence(ro, x0(), [{ ...SRC[0], preset: "horn" }], 15).length, 1);
 });
 
 test("sharedWhenUnstable", () => {
   const stableRo = makeReadout();
-  const rs = reasons(stableRo, x0(), new Float64Array(66), { xbar: new Float64Array(340), wRegion: new Float32Array(340 * R) });
+  const rs = reasons(stableRo, x0(), new Float64Array(66), CTX);
   assert.equal(rs.valence.stable, true);
   assert.match(rs.valence.text, /^Predicted high valence, mostly from the (acoustic|structural) pathway: .+ and .+\.$/);
   const ro = makeReadout({ bootSign: -1 }); // cortical coefficients flip sign in every other boot row
@@ -73,7 +78,7 @@ test("sharedWhenUnstable", () => {
 });
 
 test("listenerSwitchReusesL1", () => {
-  const l1 = new Float64Array(66).fill(1), feats = { acoustic: [], structural: [] };
+  const l1 = new Float64Array(66).fill(1), feats = { acoustic: Array.from({ length: 8 }, () => new Float64Array(60)), structural: Array.from({ length: 8 }, () => new Float64Array(8)) };
   const calls = [];
   const deps = {
     designRows: () => Array.from({ length: 8 }, (_, t) => Float64Array.from({ length: 340 }, (_, c) => (t + c) % 7)),
@@ -82,8 +87,10 @@ test("listenerSwitchReusesL1", () => {
   const bundleA = { meta: {}, wRegion: Float32Array.from({ length: 340 * R }, (_, i) => Math.sin(i)) };
   const bundleB = { meta: {}, wRegion: Float32Array.from({ length: 340 * R }, (_, i) => Math.cos(i)) };
   const ro = makeReadout();
-  const a = readClip({ feats, l1, clipSec: 15, readout: ro, bundle: bundleA, config: ro.config }, deps);
-  const b = readClip({ feats, l1, clipSec: 15, readout: ro, bundle: bundleB, config: ro.config }, deps);
+  ro.l0_names = Array.from({ length: 69 }, (_, i) => `n${i}`);
+  ro.theory = { valence: { names: ["phon_mean"], mean: [0], std: [1], s_mean: 0, slope: 1, y_mean: 5 } };
+  const a = readClip({ feats, l1, clipSec: 15, rawLogRms: -2, readout: ro, bundle: bundleA, sources: SRC }, deps);
+  const b = readClip({ feats, l1, clipSec: 15, rawLogRms: -2, readout: ro, bundle: bundleB, sources: SRC }, deps);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].l1, l1);
   assert.equal(calls[1].l1, l1); // the same L1 object, never recomputed
@@ -91,6 +98,44 @@ test("listenerSwitchReusesL1", () => {
   assert.deepEqual(Array.from(a.x.slice(0, 66)), Array.from(b.x.slice(0, 66)));
   const src = readFileSync(new URL("../../web/readout.js", import.meta.url), "utf8").replace(/\/\/.*$/gm, "");
   assert.ok(!/\blisten\b/.test(src), "readout.js never calls listen");
+});
+
+test("topGroupOpposesNetIsShared", () => {
+  const ro = makeReadout(), x = x0();
+  x[64] = 2.7; x[66] = -1.5075; x[68] = 3.71; // ear +2, acoustic -3 (largest), structural +1.5: net > 0
+  const c = contributions(ro, x).valence, net = predict(ro, x).valence - ro.intercept.valence;
+  assert.ok(Math.abs(c.acoustic) > Math.abs(c.ear) && Math.abs(c.acoustic) > Math.abs(c.structural));
+  assert.ok(c.acoustic < 0 && net > 0);
+  assert.equal(stability(ro, x).valence.acoustic.stable, true); // stable, yet it opposes the net
+  const rs = reasons(ro, x, new Float64Array(66), CTX);
+  assert.equal(rs.valence.stable, false);
+  assert.match(rs.valence.text, /^Predicted high valence; the credit is shared between /);
+  const y = x0(); y[66] = 3; // acoustic dominates and agrees with the net: feature sentence
+  const ok = reasons(ro, y, new Float64Array(66), CTX);
+  assert.equal(ok.valence.stable, true);
+  assert.match(ok.valence.text, /^Predicted high valence, mostly from the acoustic pathway/);
+});
+
+test("reasonListsOnlyFeaturesPushingTheSameWay", () => {
+  const ro = makeReadout(), x = x0();
+  const W = Float32Array.from({ length: 340 * R }, (_, i) => Math.sin(i)), xbar = Float64Array.from({ length: 340 }, (_, c) => Math.cos(c));
+  const c = contributions(ro, x).valence.structural;
+  const f = topFeatures(ro, x, "structural", 99, { xbar, wRegion: W, sameSign: c });
+  assert.ok(f.every((v) => Math.sign(v.contrib) === Math.sign(c)));
+  assert.ok(f.length < 60);
+  const none = topFeatures(ro, x, "ear", 2, { sameSign: -1 });
+  assert.equal(none.length, 0);
+  const rs = reasons(ro, x, new Float64Array(66), { xbar, wRegion: W });
+  assert.deepEqual(rs.valence.tags.length, 1);
+  assert.ok(!/ and \./.test(rs.valence.text));
+});
+
+test("readClipRequiresRawLogRms", () => {
+  const ro = makeReadout();
+  const deps = { designRows: () => Array.from({ length: 8 }, () => new Float64Array(340)), pageFeatures };
+  const args = { feats: {}, l1: new Float64Array(66), clipSec: 15, readout: ro, bundle: { meta: {}, wRegion: new Float32Array(340 * R) }, sources: SRC };
+  assert.throws(() => readClip(args, deps), /rawLogRms/);
+  assert.throws(() => readClip({ ...args, rawLogRms: NaN }, deps), /rawLogRms/);
 });
 
 test("contributionsAddUp", () => {

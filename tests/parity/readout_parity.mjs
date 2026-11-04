@@ -17,7 +17,7 @@ import { bootContributions, contributions, GROUPS, l0FromFeatures, loadReadout, 
 
 const DIR = new URL("../../data/parity/readout/", import.meta.url);
 const WEB = new URL("../../data/web/", import.meta.url);
-const TOL = { l1: 1e-6, xbar: 1e-5, l0: 1e-6, x: 1e-5, pred: 1e-5, contrib: 1e-5, boot: 1e-5, theory: 1e-5 };
+const TOL = { l1: 1e-6, xbar: 1e-6, l0: 1e-6, x: 1e-6, pred: 1e-6, contrib: 1e-6, boot: 1e-6, theory: 1e-6 };
 const verbose = process.argv.includes("--verbose");
 
 const f64 = (f) => { const b = readFileSync(new URL(f, DIR)); return new Float64Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
@@ -76,11 +76,11 @@ for (const { name } of manifest.clips) {
     }
     const th = theoryPredict(readout, l0, l1);
     check("theory", `${tag} theory`, RATINGS.map((r) => th[r]), RATINGS.map((r) => ref.theory[r]));
-    if (name === "jazz" || name === "probe30") samples.push([name, sub, reasons(readout, x, l1, { xbar, wRegion: bundle.wRegion })]);
+    samples.push([name, sub, reasons(readout, x, l1, { xbar, wRegion: bundle.wRegion })]);
   }
 }
 console.log("worst relative error per stage:", Object.entries(worst).map(([k, v]) => `${k} ${v.toExponential(1)}`).join("  "));
 console.log("sample reasons:");
-for (const [n, s, rs] of samples) for (const r of RATINGS) console.log(`  ${n}/${s} ${rs[r].tags.join("+")}${rs[r].stable ? "" : " (shared)"}: ${rs[r].text}`);
+for (const [n, s, rs] of samples) for (const r of RATINGS) console.log(`  ${n}/${s} ${rs[r].tags.join("+")} ${rs[r].stable ? "stable" : "shared"}: ${rs[r].text}`);
 console.log(fail ? `READOUT PARITY FAIL (${fail})` : "READOUT PARITY OK");
 process.exit(fail ? 1 : 0);

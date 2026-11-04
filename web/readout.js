@@ -199,7 +199,8 @@ export function featureLabel(name, value) {
 // Ear: L1 columns by |coef z|. Cortical: each region's contribution is split over the design columns by
 // coef_j / std_j * (xbar_c - xbar_train_mean_c) * W[c, region] (exact up to the constant that the training mean
 // absorbs), then summed over delays per feature name ("mel_03@2" -> "mel_03"). Returns the k largest by |contrib|.
-export function topFeatures(ro, x, group, k = 2, { rating = "valence", xbar = null, wRegion = null } = {}) {
+// ctx.sameSign (optional, a number): keep only features whose contribution has the sign of that number.
+export function topFeatures(ro, x, group, k = 2, { rating = "valence", xbar = null, wRegion = null, sameSign = null } = {}) {
   const gi = GROUPS.indexOf(group);
   if (gi < 0) throw new RangeError(`topFeatures: unknown group ${group}`);
   const coef = ro.coefs[rating];
@@ -227,8 +228,9 @@ export function topFeatures(ro, x, group, k = 2, { rating = "valence", xbar = nu
     }
     for (const e of byName.values()) items.push({ name: e.name, value: e.value / e.n, contrib: e.contrib });
   }
-  items.sort((a, b) => Math.abs(b.contrib) - Math.abs(a.contrib));
-  return items.slice(0, k);
+  const kept = sameSign == null ? items : items.filter((f) => sign(f.contrib) === sign(sameSign) && f.contrib !== 0);
+  kept.sort((a, b) => Math.abs(b.contrib) - Math.abs(a.contrib));
+  return kept.slice(0, k);
 }
 
 // ------------------------------------------------------------------ theory baseline
@@ -240,6 +242,7 @@ export function theoryPredict(ro, l0, l1) {
     let s = 0;
     t.names.forEach((nm, i) => {
       const i1 = L1_NAMES.indexOf(nm), v = i1 >= 0 ? l1[i1] : l0[ro.l0_names.indexOf(nm)];
+      if (v === undefined) throw new Error(`theoryPredict: feature ${nm} is in neither L1 nor l0_names`);
       s += (v - t.mean[i]) / t.std[i];
     });
     out[rating] = t.y_mean + t.slope * (s - t.s_mean);
@@ -253,16 +256,23 @@ export const NOTICE_SHORT = `The clip is shorter than ${MIN_CLIP_SEC} s; the rea
 export const NOTICE_SETUP = "The listening setup differs from the one the readout was trained on (one speaker at the front, 1 m, studio preset, 0 dB gain).";
 export const NOTICE_SPEAKERS = "More than one speaker: the readout was trained on a single speaker.";
 
-// Reasons the readout has no evidence for this input; [] means in evidence. config: one source
-// { azimuth, distance, preset, gain_db } or an array of them (or { sources: [...] }).
-export function outOfEvidence(ro, x, config, clipSec) {
+// The readout was trained at exactly 0 deg / 1 m / studio / 0 dB; the tolerances only absorb float noise from room geometry.
+export const SETUP_TOL = { azimuthDeg: 0.5, distanceM: 0.01, gainDb: 0.01 };
+export const NOTICE_NO_SPEAKER = "No speaker is playing.";
+
+// Reasons the readout has no evidence for this input; [] means in evidence. sources: array of
+// { azimuthDeg, distanceM, preset, gainDb } (what RoomState.toSources produces).
+export function outOfEvidence(ro, x, sources, clipSec) {
   const out = [];
   if (!(clipSec >= MIN_CLIP_SEC)) out.push(NOTICE_SHORT);
-  const sources = Array.isArray(config) ? config : config?.sources ?? (config ? [config] : []);
-  if (sources.length > 1) out.push(NOTICE_SPEAKERS);
-  const t = ro.config, gain = (s) => s.gain_db ?? s.gain ?? 0;
-  if (sources.some((s) => s.azimuth !== t.azimuth || s.distance !== t.distance || s.preset !== t.preset || gain(s) !== t.gain_db)) {
-    out.push(NOTICE_SETUP);
+  const src = sources ?? [];
+  if (src.length === 0) out.push(NOTICE_NO_SPEAKER);
+  else if (src.length > 1) out.push(NOTICE_SPEAKERS);
+  else {
+    const s = src[0];
+    const ok = Math.abs(s.azimuthDeg ?? 0) <= SETUP_TOL.azimuthDeg && Math.abs((s.distanceM ?? 1) - 1) <= SETUP_TOL.distanceM
+      && (s.preset ?? "studio") === "studio" && Math.abs(s.gainDb ?? 0) <= SETUP_TOL.gainDb;
+    if (!ok) out.push(NOTICE_SETUP);
   }
   const bad = [];
   for (let k = 0; k < ro.nKept; k++) {
@@ -291,17 +301,15 @@ function sharedPhrase(groups) {
 // The stable top group gets the feature sentence; otherwise the shared sentence names the groups that
 // rank in the top two or are themselves unstable.
 export function reasons(ro, x, l1, ctx = {}) {
-  const pred = predict(ro, x), stab = stability(ro, x), out = {};
+  const pred = predict(ro, x), stab = stability(ro, x), con = contributions(ro, x), out = {};
   for (const rating of RATINGS) {
     const hl = pred[rating] >= ro.intercept[rating] ? "high" : "low", st = stab[rating];
     const top = GROUPS.find((g) => st[g].rank === 0);
-    if (st[top].stable) {
-      const feats = topFeatures(ro, x, top, 2, { rating, ...ctx });
-      const theoryNames = ro.theory?.[rating]?.names ?? [];
-      const tags = [TAG[top]];
-      if (feats.some((f) => theoryNames.includes(f.name))) tags.push("theory");
-      const list = feats.map((f) => featureLabel(f.name, f.value));
-      out[rating] = { text: `Predicted ${hl} ${rating}, mostly from ${PHRASE[top]}: ${list.join(" and ")}.`, tags, stable: true };
+    const net = pred[rating] - ro.intercept[rating];
+    if (st[top].stable && sign(con[rating][top]) === sign(net)) {
+      const feats = topFeatures(ro, x, top, 2, { rating, ...ctx, sameSign: con[rating][top] });
+      const list = feats.map((f) => featureLabel(f.name, f.value)).join(" and ");
+      out[rating] = { text: `Predicted ${hl} ${rating}, mostly from ${PHRASE[top]}${list ? `: ${list}` : ""}.`, tags: [TAG[top]], stable: true };
     } else {
       const groups = GROUPS.filter((g) => st[g].rank <= 1 || !st[g].stable);
       out[rating] = {
@@ -319,10 +327,11 @@ const DEPS = { designRows, pageFeatures };
 
 // One clip, one listener. feats: extract output (cached per clip), l1: the 66 L1 values (cached per clip; the same
 // object is handed to pageFeatures for every listener), bundle: model.js loadBundle output, readout: loadReadout
-// output, rawLogRms (optional, levels.l0's raw term) enables the theory baseline. deps lets a test spy on the calls.
+// output, rawLogRms (required; levels.l0's raw term, from rawLogRms(y22)); sources: ear-spec array. deps lets a test spy on the calls.
 // A clip under MIN_CLIP_SEC returns before any feature is computed (its xbar would be empty).
-export function readClip({ feats, l1, clipSec, readout, bundle, config, rawLogRms: rawLog = null }, deps = DEPS) {
+export function readClip({ feats, l1, clipSec, readout, bundle, sources, rawLogRms: rawLog }, deps = DEPS) {
   if (!(clipSec >= MIN_CLIP_SEC)) return { status: "too_short", notices: [NOTICE_SHORT] };
+  if (!Number.isFinite(rawLog)) throw new Error("readClip: rawLogRms (of the 22.05 kHz clip) is required");
   const xbar = xbarFromDesign(deps.designRows(feats, bundle.meta));
   const x = deps.pageFeatures(l1, xbar, bundle.wRegion, readout.R);
   const ctx = { xbar, wRegion: bundle.wRegion };
@@ -332,7 +341,7 @@ export function readClip({ feats, l1, clipSec, readout, bundle, config, rawLogRm
     contributions: contributions(readout, x),
     stability: stability(readout, x),
     reasons: reasons(readout, x, l1, ctx),
-    theory: rawLog == null ? null : theoryPredict(readout, l0FromFeatures(feats, rawLog), l1),
-    notices: outOfEvidence(readout, x, config, clipSec),
+    theory: theoryPredict(readout, l0FromFeatures(feats, rawLog), l1),
+    notices: outOfEvidence(readout, x, sources, clipSec),
   };
 }
