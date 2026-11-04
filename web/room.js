@@ -134,10 +134,18 @@ export async function mountRoom(canvas, state, { onChange = () => {} } = {}) {
   const views = new Map();   // id -> {group, mesh, cone, level, acc, rings[]}
   const pending = new Map();
   const coneGeo = new THREE.ConeGeometry(1, 1, 24, 1, true);
+  const shared = new Set([coneGeo]);   // geometries owned by the scene, disposed once in dispose()
+  // dispose a speaker's (or any object's) own geometries and materials; shared geometries are kept
+  function disposeTree(obj) {
+    obj.traverse((o) => {
+      if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose();
+      if (o.material) [].concat(o.material).forEach((m) => m.dispose());
+    });
+  }
   function ensureView(sp) {
     let v = views.get(sp.id);
     if (v && v.preset === sp.preset) return v;
-    if (v) scene.remove(v.group);
+    if (v) { scene.remove(v.group); disposeTree(v.group); }
     const color = PRESET_COLORS[sp.preset] ?? 0x888888;
     const group = new THREE.Group();
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.4), new THREE.MeshStandardMaterial({ color, roughness: 0.55 }));
@@ -157,6 +165,7 @@ export async function mountRoom(canvas, state, { onChange = () => {} } = {}) {
 
   const ringGeo = new THREE.RingGeometry(0.985, 1, 96);
   ringGeo.rotateX(-Math.PI / 2);
+  shared.add(ringGeo);
   function spawnRing(sp, v) {
     const mat = new THREE.MeshBasicMaterial({ color: v.color, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
     const mesh = new THREE.Mesh(ringGeo, mat);
@@ -179,25 +188,21 @@ export async function mountRoom(canvas, state, { onChange = () => {} } = {}) {
     ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
   }
-  canvas.addEventListener("pointerdown", (e) => {
+  const hitP = new THREE.Vector3();
+  const onDown = (e) => {
     setRay(e);
     const hit = ray.intersectObjects([...views.values()].map((v) => v.mesh))[0];
     if (hit) { dragging = hit.object.userData.speakerId; controls.enabled = false; canvas.setPointerCapture(e.pointerId); }
-  });
-  canvas.addEventListener("pointermove", (e) => {
+  };
+  const onMove = (e) => {
     if (dragging == null) return;
     setRay(e);
-    const p = new THREE.Vector3();
-    if (!ray.ray.intersectPlane(floor, p)) return;
-    const sp = state.speakers.find((s) => s.id === dragging);
-    if (!sp) return;
-    const d = Math.hypot(p.x, p.z), k = d > MAX_DIST ? MAX_DIST / d : 1;
-    sp.x = p.x * k; sp.z = p.z * k;
-    onChange(state.snapshot());
-  });
+    if (!ray.ray.intersectPlane(floor, hitP)) return;
+    if (state.move(dragging, hitP.x, hitP.z)) onChange(state.snapshot());   // the model clamps the distance
+  };
   const endDrag = () => { dragging = null; controls.enabled = true; };
-  canvas.addEventListener("pointerup", endDrag);
-  canvas.addEventListener("pointercancel", endDrag);
+  const listeners = [["pointerdown", onDown], ["pointermove", onMove], ["pointerup", endDrag], ["pointercancel", endDrag]];
+  for (const [t, f] of listeners) canvas.addEventListener(t, f);
 
   function resize() {
     const w = canvas.clientWidth || 640, h = canvas.clientHeight || 360;
@@ -230,7 +235,9 @@ export async function mountRoom(canvas, state, { onChange = () => {} } = {}) {
     }
     for (const [id, v] of views) {
       if (!state.speakers.some((s) => s.id === id)) {
-        scene.remove(v.group); v.rings.forEach((r) => scene.remove(r.mesh)); views.delete(id); continue;
+        scene.remove(v.group); disposeTree(v.group);
+        v.rings.forEach((r) => { scene.remove(r.mesh); r.mesh.material.dispose(); });
+        views.delete(id); continue;
       }
       for (let i = v.rings.length - 1; i >= 0; i--) {
         const r = v.rings[i];
@@ -247,7 +254,10 @@ export async function mountRoom(canvas, state, { onChange = () => {} } = {}) {
 
   function dispose() {
     alive = false; cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
-    for (const v of views.values()) v.rings.forEach((r) => r.mesh.material.dispose());
+    for (const [t, f] of listeners) canvas.removeEventListener(t, f);
+    disposeTree(scene);                     // speakers, rings, head, traces, grid: own geometries and materials
+    for (const g of shared) g.dispose();
+    views.clear(); pending.clear();
     renderer.dispose();
   }
   return { setEnvelope, setEarTraces, dispose };
