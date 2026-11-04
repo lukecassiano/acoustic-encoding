@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from src.perception import export, readout
-from src.perception.levels import L1_NAMES
+from src.perception.levels import L0_NAMES, L1_NAMES
 
 
 def fixture(n=90, R=4, seed=0):
@@ -19,7 +19,8 @@ def fixture(n=90, R=4, seed=0):
     y = X[:, 0] - 0.5 * X[:, 70] + 0.3 * rng.normal(size=n)
     ratings = pd.DataFrame(dict(song_id=np.arange(n), valence=y, arousal=-y + rng.normal(size=n)))
     ratings = ratings[ratings.song_id != 7]  # one unrated song is dropped
-    lv = dict(song_id=np.arange(n), group=np.array([f"a{i // 3}" for i in range(n)]), L1=L1, xbar=xbar)
+    L0 = rng.normal(size=(n, len(L0_NAMES)))
+    lv = dict(song_id=np.arange(n), group=np.array([f"a{i // 3}" for i in range(n)]), L0=L0, L1=L1, xbar=xbar)
     return lv, ratings, bundle, X
 
 
@@ -144,3 +145,65 @@ def test_export_checks_fingerprints_against_results(tmp_path):
     lv.write_bytes(b"rebuilt levels")
     with pytest.raises(RuntimeError, match="differs from the levels file"):
         export.check_against_results(fps, lv, res)
+
+
+DESIGN_NAMES = [f"f{f}@{d}" for d in (1, 2, 3, 4, 5) for f in range(68)]  # 340, delay-major
+
+
+def _export(tmp_path, seed=0, **kw):
+    lv, ratings, bundle, X = fixture(seed=seed)
+    export.export_listener("001", lv, ratings, bundle, tmp_path, n_boot=2, **kw)
+    return lv, ratings, bundle, X, json.loads((tmp_path / "readout.json").read_text())
+
+
+def test_theory_constants_reproduce_baseline(tmp_path):
+    lv, ratings, bundle, X, doc = _export(tmp_path, design_names=DESIGN_NAMES)
+    merged = export.merge_ratings(lv["song_id"], ratings)
+    tr, te = export.deam_split(lv["group"], merged["rated"])
+    ref = readout.theory_baseline(lv["L0"][tr], lv["L1"][tr], lv["L0"][te], lv["L1"][te],
+                                  {k: merged[k][tr] for k in export.RATINGS})
+    assert doc["l0_names"] == L0_NAMES
+    for k, names in (("arousal", ["phon_mean", "onset_rate", "tempo"]), ("valence", ["mode", "key_clarity"])):
+        t = doc["theory"][k]
+        assert t["names"] == names and len(t["mean"]) == len(t["std"]) == len(names)
+        z = 0.0
+        for nm, m, sd in zip(names, t["mean"], t["std"]):
+            col = lv["L1"][te, L1_NAMES.index(nm)] if nm in L1_NAMES else lv["L0"][te, L0_NAMES.index(nm)]
+            z = z + (col - m) / sd
+        pred = t["y_mean"] + t["slope"] * (z - t["s_mean"])
+        assert np.abs(pred - ref[k]).max() < 1e-10
+        y = merged[k][te]
+        assert abs(t["heldout"]["r2"] - readout._r2(y, ref[k])) < 1e-12
+        assert abs(t["heldout"]["r"] - readout._corr(y, ref[k])) < 1e-12
+
+
+def test_xbar_mean_attribution_exact(tmp_path):
+    lv, ratings, bundle, X, doc = _export(tmp_path, design_names=DESIGN_NAMES)
+    assert len(doc["design_names"]) == 340 and doc["design_names"] == DESIGN_NAMES
+    merged = export.merge_ratings(lv["song_id"], ratings)
+    tr, _ = export.deam_split(lv["group"], merged["rated"])
+    xm = np.array(doc["xbar_train_mean"])
+    assert np.allclose(xm, lv["xbar"][tr].mean(0), atol=1e-12)
+    keep, std = np.array(doc["keep"]), np.array(doc["scaler_std"])
+    W, R, n1 = bundle["W_region"], bundle["W_region"].shape[1], len(L1_NAMES)
+    for rating in export.RATINGS:
+        coef = np.zeros(X.shape[1])
+        coef[keep] = np.array(doc["coef"][rating]) / std  # per-feature weight in raw page units
+        for path, cols, off in (("acoustic", bundle["acoustic_cols"], n1),
+                                ("structural", bundle["structural_cols"], n1 + R)):
+            wf = W[cols] @ coef[off:off + R]  # per design column
+            for i in (0, 10, 33, 50, 80):
+                xb = lv["xbar"][i, cols]
+                direct = (xb @ W[cols] - xm[cols] @ W[cols]) @ coef[off:off + R]
+                assert abs(direct - (xb - xm[cols]) @ wf) < 1e-9
+
+
+def test_existing_fields_unchanged(tmp_path):
+    lv, ratings, bundle, X, new = _export(tmp_path / "new", design_names=DESIGN_NAMES)
+    lv0 = {k: v for k, v in lv.items() if k != "L0"}  # the Plan-1 path: no theory, no names
+    export.export_listener("001", lv0, ratings, bundle, tmp_path / "old", n_boot=2)
+    old = json.loads((tmp_path / "old" / "readout.json").read_text())
+    assert {"theory", "design_names", "l0_names"}.isdisjoint(old)
+    for k, v in old.items():
+        assert json.dumps(new[k]) == json.dumps(v), k
+    assert (tmp_path / "old" / "readout_boot.f32").read_bytes() == (tmp_path / "new" / "readout_boot.f32").read_bytes()
