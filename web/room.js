@@ -260,5 +260,12 @@ export async function mountRoom(canvas, state, { onChange = () => {} } = {}) {
     views.clear(); pending.clear();
     renderer.dispose();
   }
-  return { setEnvelope, setEarTraces, dispose };
+  // Hidden (another tab open): stop rendering; resume() picks up where it left off.
+  let paused = false;
+  function pause() { if (!paused) { paused = true; cancelAnimationFrame(raf); } }
+  function resume() {
+    if (!paused || !alive) return;
+    paused = false; last = performance.now(); raf = requestAnimationFrame(frame);
+  }
+  return { setEnvelope, setEarTraces, pause, resume, dispose };
 }

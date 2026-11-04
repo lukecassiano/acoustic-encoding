@@ -57,6 +57,8 @@ export async function playStart({ room, sources }, { resample } = {}) {
     const mix44 = mixF32(active.map((s, i) => speakerFilter(src[i].y44, s.preset, EAR_SR)));
     campInput = await resample(mix44, EAR_SR, CAMP_SR);
   }
+  // rawLogRms is taken on campInput: for non-studio speakers that is the filtered mix, not the raw excerpt.
+  // Accepted: such setups are out of the readout's evidence anyway (one studio speaker at 0 deg / 1 m).
   return Object.freeze({
     snapshot, ids: active.map((s) => s.id), sources: active.map(specOf), signals: src.map((s) => s.y44),
     campInput, clipSec: campInput.length / CAMP_SR, rawLogRms: rawLogRms(campInput),
@@ -95,21 +97,10 @@ export function renderedLength(nIn, sr = EAR_SR) {
 
 const nextTask = () => new Promise((r) => setTimeout(r, 0));
 
-// renderBinaural filters each source over its own length only (speakerFilter and the head-shadow lfilter both
-// return nIn samples), so their ringing past a source's last sample is cut; a stream keeps ringing. At a
-// source's end the offline path is reproduced by zeroing that source's filter states: its input is zero from
-// then on, so its chain and shadow outputs are exactly zero, while the delay line still drains what was
-// written before. (Renderer internals, ear-stream.js; static configuration only: no preset fade running.)
-function cutTails(r, i) {
-  const s = r.src[i];
-  if (s.prev) throw new Error("offlineL1: a preset fade is running");
-  for (const b of s.chain) { b.x1 = 0; b.x2 = 0; b.y1 = 0; b.y2 = 0; }
-  s.x1[0] = s.x1[1] = 0; s.y1[0] = s.y1[1] = 0;
-}
-
 // L1 of a static configuration, streamed: Renderer -> CochleaStream({cues: false}) in blocks over the sources
 // (zero-padded to the longest) for exactly renderedLength() samples, then flush() and l1FromFrames, without
-// materializing full-rate bm / hc. Each source's filter tails are cut at its own end (cutTails), so this equals
+// materializing full-rate bm / hc. Each source's filter tails are cut at its own end (Renderer.endSource),
+// as renderBinaural does, so this equals
 // Python's L1 path (levels.l1_summary(ear.listen(sources))) for any number of sources, to rounding. Yields to
 // the event loop between blocks (the ear worker keeps serving live blocks meanwhile).
 export async function offlineL1(specs, signals, { onProgress = () => {}, block = 2 * EAR_SR, yieldFn = nextTask } = {}) {
@@ -140,7 +131,7 @@ export async function offlineL1(specs, signals, { onProgress = () => {}, block =
     const L = new Float64Array(n), R = new Float64Array(n);
     r.process(ins, L, R);
     i += n;
-    signals.forEach((s, k) => { if (s.length === i) cutTails(r, k); });
+    signals.forEach((s, k) => { if (s.length === i) r.endSource(k); });
     take(cs.push(L, R));
     onProgress(i / nOut);
     if (i < nOut) await yieldFn();
@@ -148,6 +139,26 @@ export async function offlineL1(specs, signals, { onProgress = () => {}, block =
   take(cs.flush());
   if (fi !== nFrames) throw new Error(`offlineL1: ${fi} frames, expected ${nFrames}`);
   return { l1: l1FromFrames(env[0], env[1], phon[0], phon[1]), nOut, nFrames };
+}
+
+// ---------------------------------------------------------------- source keys and choices
+
+// Key of the next loaded clip: index only, so a clip's name (a file or song title, any characters) never
+// becomes a key, an attribute value or HTML.
+export function clipKey(sources) {
+  let n = 0;
+  while (`clip:${n}` in sources) n++;
+  return `clip:${n}`;
+}
+
+// The options of a speaker's source select, in order: { value, label, group } (group null: top level).
+// Labels are plain text for textContent.
+export function sourceChoices(probes, sources) {
+  return [
+    { value: "", label: "no source", group: null },
+    ...probes.map((p) => ({ value: `probe:${p.id}`, label: p.name, group: "Test stimuli" })),
+    ...Object.entries(sources).filter(([k]) => k.startsWith("clip:")).map(([k, s]) => ({ value: k, label: s.name, group: "Loaded" })),
+  ];
 }
 
 // ---------------------------------------------------------------- display summaries of the brainstem cues

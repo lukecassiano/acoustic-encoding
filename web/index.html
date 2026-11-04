@@ -242,6 +242,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .ear .axis { display: flex; justify-content: space-between; gap: 8px; font: 10.5px var(--font-mono); color: var(--ink-3); }
 .cue { font: 600 18px/1.25 var(--font-display); }
 .lnotes { grid-area: lnotes; }
+.lnotes p + p { margin-top: 8px; }
 #analysis-tab { min-height: 200px; }
 
 @media (max-width: 1180px) {
@@ -492,7 +493,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
     <div class="lbrain panel" id="l-brain">
       <h2>Brain, two speeds</h2>
       <!-- the page's brain (#stage) is moved here while Listen is open -->
-      <p class="caption"><span class="tag" data-kind="assumed">assumed</span>Green, at display rate: the ear model's cochlear channel energy laid along Heschl's gyrus, low frequencies anterolateral (tonotopy, Formisano et al. 2003), each hemisphere weighted <span id="l-contra">67%</span> toward the opposite ear (Woldorff et al. 1999). Both are mechanistic assumptions, not fits.<br><span class="tag" data-kind="data">data</span>Pink and blue, in 1.5 s steps: CAMP's predicted response for the room at play start, as a scanner would record it.</p>
+      <p class="caption"><span class="tag" data-kind="assumed">assumed</span>Green, at display rate: the ear model's cochlear channel energy laid along Heschl's gyrus, low frequencies anterolateral (tonotopy, Formisano et al. 2003), each hemisphere weighted <span id="l-contra">67%</span> toward the opposite ear (Woldorff et al. 1999). Both are mechanistic assumptions, not fits; brightness is normalised for display (to a slowly decaying peak).<br><span class="tag" data-kind="data">data</span>Pink and blue, in 1.5 s steps: CAMP's predicted response for the room at play start, as a scanner would record it.</p>
     </div>
 
     <section class="lears panel" id="l-ears" aria-label="Ear readouts">
@@ -508,7 +509,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
         <div class="sublabel">ILD, interaural level difference</div>
         <div class="cue" id="ear-ild">—</div>
         <p class="mnote" id="l-lagnote" hidden></p>
-        <p class="mnote">Brainstem cues from the hair-cell output, per 50 ms window: ITD is the lag of the cross-correlation peak between the ears (median over channels), ILD the energy ratio (mean over channels).</p>
+        <p class="mnote">The model's brainstem estimates, from the hair-cell output per 50 ms window: ITD is the lag of the cross-correlation peak between the ears (median over channels), ILD the energy ratio (mean over channels). For comparison, the head model's geometric delay at 90° is <span id="l-geo">656</span> µs; the estimate reads somewhat larger there, because the head shadow and hair-cell filters add delay of their own.</p>
       </div>
       <div class="ear">
         <div class="mhead"><h2>Right ear <span class="tag" data-kind="biology">biology</span></h2><span class="mnum" id="ear-r-spl">–<small> dB SPL</small></span></div>
@@ -528,7 +529,8 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
       </div>
       <div>
         <h3>The ear <span class="tag" data-kind="biology">biology</span></h3>
-        <p>A 32-channel gammatone cochlea, hair cells and ISO 226 loudness, with ITD and ILD from the brainstem stage. Level is calibrated as <span id="l-cal">70 dB SPL at RMS 0.1</span> at the ear. What you hear is rendered by the same code the readouts come from.</p>
+        <p>A 32-channel gammatone cochlea, hair cells and ISO 226 loudness, with ITD and ILD from the brainstem stage. What you hear is rendered by the same code the readouts come from.</p>
+        <p><span class="tag" data-kind="assumed">assumed</span>Levels in dB SPL rest on a calibration convention, <span id="l-cal">70 dB SPL at RMS 0.1</span> at the ear; the page cannot know your playback volume.</p>
       </div>
       <div>
         <h3>Resampling</h3>
@@ -747,11 +749,12 @@ async function resample(x, from, to) {
   buf.copyToChannel(x, 0);
   return renderMono(buf, x.length / from, to);
 }
-// Decode any audio the browser understands, capped at MAX_SEC: mono at 22,050 Hz (CAMP) and at 44,100 Hz (the ear).
-async function decodeClip(bytes) {
+// Decode any audio the browser understands, capped at MAX_SEC: mono at 22,050 Hz (CAMP) and, for the Listen
+// tab only (ear: true), a 44,100 Hz copy for the ear model.
+async function decodeClip(bytes, { ear = false } = {}) {
   const buf = await audio().decodeAudioData(bytes);
   const dur = Math.min(buf.duration, MAX_SEC);
-  const [samples, samples44] = await Promise.all([renderMono(buf, dur, SR), renderMono(buf, dur, EAR_SR)]);
+  const [samples, samples44] = await Promise.all([renderMono(buf, dur, SR), ear ? renderMono(buf, dur, EAR_SR) : null]);
   return { buf, samples, samples44, duration: dur, fullDuration: buf.duration };
 }
 // A test stimulus for the Listen tab: synthesized at 22,050 Hz, with its 44.1 kHz copy.
@@ -762,12 +765,12 @@ async function probeClip(id) {
 
 // Decode, run the model.
 async function loadAudio(name, bytes, label) {
-  const { buf, samples, samples44, duration: dur } = await decodeClip(bytes);
+  const { buf, samples, duration: dur } = await decodeClip(bytes);
   document.querySelectorAll("[data-probe], [data-hit]").forEach((b) => b.setAttribute("aria-pressed", "false"));
   const note = $("#upload-name");
   note.hidden = false;
   note.textContent = label ?? `${name} · ${fmt(buf.duration)}${buf.duration > MAX_SEC ? ", first 4:00 analysed" : ""}`;
-  await setStimulus({ name, samples, samples44, buffer: buf, duration: dur });
+  await setStimulus({ name, samples, buffer: buf, duration: dur });
 }
 
 async function loadFile(file) {
@@ -1227,9 +1230,9 @@ function frameAt(t, P = state.pred, timing = state.timing) {
            scan: Math.min(P.nTr, Math.max(1, Math.floor(tt / TR) + 1)) };
 }
 
-// opts (Listen tab): vmax, braak and hover overrides, and `overlay`: a 0..1 weight per mesh vertex (the
-// sensory layer), drawn over the prediction in --sense.
-function paint(frame, { vmax = state.vmax, braak = state.braak, hover = state.hover, overlay = null } = {}) {
+// opts (Listen tab): vmax, braak and hover overrides; `gain` (0..1) scales the prediction (the CAMP layer's
+// fade-in); `overlay`: a 0..1 weight per mesh vertex (the sensory layer), drawn over the prediction in --sense.
+function paint(frame, { vmax = state.vmax, braak = state.braak, hover = state.hover, overlay = null, gain = 1 } = {}) {
   const vals = frame?.values, Bs = braak, S = spread, oc = colors.sense;
   if (S && vals) {
     for (let i = 0; i < S.dispV.length; i++) {
@@ -1256,7 +1259,7 @@ function paint(frame, { vmax = state.vmax, braak = state.braak, hover = state.ho
           const cov = S.cov[di];
           mixInto(colors.lit, 0.35 * cov);
           if (vals) {
-            const x = S.value[di] / vmax, a = alphaOf(Math.min(1, Math.abs(x))) * cov;
+            const x = S.value[di] * gain / vmax, a = alphaOf(Math.min(1, Math.abs(x))) * cov;
             if (a > 0) {
               const li = lutAt(signed ? x : Math.abs(x));
               o[0] += (lut[li] - o[0]) * a; o[1] += (lut[li + 1] - o[1]) * a; o[2] += (lut[li + 2] - o[2]) * a;
@@ -1797,10 +1800,9 @@ async function setTab(tab) {
   if (tab === "listen") {
     if (state.view === "slices") setView("lateral");
     $("#l-brain h2").after(stage);
-    if (state.bundle) $("#l-lag").textContent = state.bundle.meta.peak_delay_s;
     listen ??= createListen({
       $, status, probes: PROBES, probeClip, resample, searchSongs, renderHits, localNote: LOCAL_NOTE,
-      decodeClip: async (bytes) => { const c = await decodeClip(bytes); return { y22: c.samples, y44: c.samples44, duration: c.duration, fullDuration: c.fullDuration }; },
+      decodeClip: async (bytes) => { const c = await decodeClip(bytes, { ear: true }); return { y22: c.samples, y44: c.samples44, duration: c.duration, fullDuration: c.fullDuration }; },
       analyse, predictWith: (f) => predict(f, state.bundle), mesh: () => mesh, bundle: () => state.bundle,
     });
     await listen.activate();
@@ -1829,7 +1831,7 @@ function tick() {
   if (state.tab === "listen") {               // the Listen tab's two-speed brain
     const L = listen?.brainFrame();
     if (L && (L.changed || state.dirty)) {
-      paint(L.pred ? frameAt(L.t, L.pred, "scan") : null, { vmax: L.vmax, braak: 0, hover: null, overlay: L.overlay });
+      paint(L.pred ? frameAt(L.t, L.pred, "scan") : null, { vmax: L.vmax, braak: 0, hover: null, overlay: L.overlay, gain: L.gain });
       updateTicks(L.vmax);
       state.dirty = false; moving = true;
     }

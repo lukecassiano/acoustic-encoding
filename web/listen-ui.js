@@ -10,7 +10,8 @@
 //   Moves and gain update the ear layer live; a preset change makes the CAMP layer stale (listen.js updatePlay).
 
 import { CAL_DB_AT_RMS_0_1, EAR_SR, N_CH, PRESETS, RMS_REF } from "./ear-constants.js";
-import { itdText, liveSpecs, playStart, updatePlay } from "./listen.js";
+import { headItdS } from "./ear.js";
+import { clipKey, itdText, liveSpecs, playStart, sourceChoices, updatePlay } from "./listen.js";
 import { MAX_SPEAKERS, PRESET_COLORS, RoomState, mountRoom } from "./room.js";
 import { CONTRA_GAIN, hgAxis, rasToWeb, sensoryWeights } from "./tonotopy.js";
 
@@ -34,7 +35,11 @@ export function createListen(deps) {
   let play = null, playId = 0, playing = false, startedAt = 0;
   let camp = null;                       // { id, pred, vmax } for the play
   let run = null;                        // readout inputs for the Analysis tab (Task 10)
-  let axis = null, sense = null, senseMax = 1e-9, envNow = null, senseDirty = true;
+  let axis = null, sense = null, senseBuf = null, senseMax = 1e-9, envNow = null, senseDirty = true;
+  // The CAMP layer fades in behind the sensory layer over one TR (1.5 s) when a prediction appears and when
+  // a stale layer becomes current again (spec 7.1). Nothing else is animated.
+  const FADE_S = 1.5;
+  let fadeFrom = null, wasStale = false;
   const ears = { spl: [NaN, NaN], phon: [NaN, NaN], itd: NaN, ild: NaN };
   const coch = [new Float32Array(COCH_FRAMES * N_CH), new Float32Array(COCH_FRAMES * N_CH)];
   let cochW = 0, cochMax = 1e-9, cochDirty = true;
@@ -47,11 +52,20 @@ export function createListen(deps) {
     return key;
   }
 
-  function sourceOptions(sel) {
-    const probeOpts = deps.probes.map((p) => `<option value="probe:${p.id}">${p.name}</option>`).join("");
-    const clips = Object.entries(sources).filter(([k]) => !k.startsWith("probe:"))
-      .map(([k, s]) => `<option value="${k}"></option>`).join("");
-    return `<option value="" ${sel ? "" : "selected"}>no source</option><optgroup label="Test stimuli">${probeOpts}</optgroup>${clips ? `<optgroup label="Loaded">${clips}</optgroup>` : ""}`;
+  // The source <select> of a card, built with the DOM: clip names never pass through HTML.
+  function sourceSelect(i, selected) {
+    const sel = document.createElement("select");
+    sel.dataset.k = "source";
+    sel.setAttribute("aria-label", `Source of speaker ${i + 1}`);
+    let group = sel;
+    for (const c of sourceChoices(deps.probes, sources)) {
+      if (c.group && (group === sel || group.label !== c.group)) { group = document.createElement("optgroup"); group.label = c.group; sel.append(group); }
+      const o = document.createElement("option");
+      o.value = c.value; o.textContent = c.label;
+      (c.group ? group : sel).append(o);
+    }
+    sel.value = selected ?? "";
+    return sel;
   }
 
   // ------------------------------------------------------------ speaker cards
@@ -69,18 +83,14 @@ export function createListen(deps) {
         <div class="spk-head"><i style="background:${hex(PRESET_COLORS[sp.preset])}"></i><b>Speaker ${i + 1}</b>
           <span class="spk-pos">${posText(sp)}</span>
           <button type="button" class="spk-x" data-k="remove" aria-label="Remove speaker ${i + 1}">×</button></div>
-        <label class="spk-row"><span>Source</span><select data-k="source" aria-label="Source of speaker ${i + 1}">${sourceOptions(sp.sourceId)}</select></label>
+        <label class="spk-row"><span>Source</span><span data-slot="source"></span></label>
         <div class="seg" role="radiogroup" aria-label="Type of speaker ${i + 1}">${Object.keys(PRESETS).map((p) => `
           <input type="radio" name="type-${sp.id}" id="type-${sp.id}-${p}" value="${p}" data-k="preset" ${p === sp.preset ? "checked" : ""}><label for="type-${sp.id}-${p}">${PRESET_NAMES[p] ?? p}</label>`).join("")}
         </div>
         <label class="spk-row"><span>Gain</span><input type="range" min="-24" max="12" step="1" value="${sp.gainDb}" data-k="gain" aria-label="Gain of speaker ${i + 1}"><output>${sp.gainDb > 0 ? "+" : ""}${sp.gainDb} dB</output></label>
         <button type="button" class="spk-reset" data-k="reset">reset: front, 1 m, studio, 0 dB</button>
       </li>`).join("");
-    list.querySelectorAll("select[data-k=source]").forEach((s, i) => {
-      const sp = room.speakers[i];
-      s.querySelectorAll("optgroup[label=Loaded] option").forEach((o) => { o.textContent = sources[o.value].name; });
-      s.value = sp.sourceId ?? "";
-    });
+    list.querySelectorAll("[data-slot=source]").forEach((slot, i) => slot.replaceWith(sourceSelect(i, room.speakers[i].sourceId)));
     $("#spk-add").disabled = room.speakers.length >= MAX_SPEAKERS;
     $("#lsrc-target").textContent = target ? `speaker ${room.speakers.findIndex((s) => s.id === target) + 1}` : "a speaker";
   }
@@ -163,7 +173,7 @@ export function createListen(deps) {
     note.textContent = `Decoding ${name}`;
     try {
       const clip = await deps.decodeClip(bytes);
-      const key = `clip:${Object.keys(sources).length}:${name}`;
+      const key = clipKey(sources);
       sources[key] = { name, ...clip };
       sp.sourceId = key;
       note.textContent = `${name} · ${fmt(clip.fullDuration)}${clip.fullDuration > clip.duration ? `, first ${fmt(clip.duration)} used` : ""}`;
@@ -253,6 +263,7 @@ export function createListen(deps) {
     if (m.type === "progress" && m.id === playId) $("#l-l1").textContent = `Ear summary for the Analysis tab: ${Math.round(m.frac * 100)}%`;
     if (m.type === "l1" && m.id === playId) {
       $("#l-l1").textContent = m.l1 ? `Ear summary (66 L1 values) of the play-start room, in ${(m.ms / 1000).toFixed(1)} s.`
+                                    : /need more than/.test(m.error) ? "No ear summary: the clip is shorter than the 7.5 s it needs."
                                     : `No ear summary: ${m.error}`;
       if (run && run.id === m.id) { run.l1 = m.l1; announce(); }
     }
@@ -295,6 +306,7 @@ export function createListen(deps) {
       const out = await deps.analyse(p.campInput);
       if (id !== playId) return;
       camp = { id, features: out.features, pred: out.prediction, vmax: p99(out.prediction.vertex) };
+      fadeFrom = performance.now();
       run.feats = out.features;
       deps.status(null);
       announce();
@@ -379,6 +391,7 @@ export function createListen(deps) {
   function onBundle(bundle) {
     const mesh = deps.mesh();
     if (!mesh || !bundle) return;
+    $("#l-lag").textContent = bundle.meta.peak_delay_s;
     axis = hgAxis(rasToWeb(mesh.pial), bundle.vertexRegion, mesh.meta.n_left);
     sense = null; senseDirty = true;
     if (camp) { camp.pred = deps.predictWith(camp.features); camp.vmax = p99(camp.pred.vertex); }
@@ -392,15 +405,20 @@ export function createListen(deps) {
     tickRings();
     $("#l-clock").innerHTML = `${fmt(now())}<small> / ${fmt(play ? play.clipSec : 0)}</small>`;
     let changedNow = playing;
+    if (play && wasStale && !play.campStale) fadeFrom = performance.now();
+    wasStale = !!play?.campStale;
+    const fade = fadeFrom === null ? 1 : Math.min(1, (performance.now() - fadeFrom) / 1000 / FADE_S);
+    if (fade < 1) changedNow = true;
     if (senseDirty && axis && envNow) {
-      const w = sensoryWeights(envNow[0], envNow[1], axis);
+      if (senseBuf?.length !== axis.n) senseBuf = new Float32Array(axis.n);
+      const w = sensoryWeights(envNow[0], envNow[1], axis, CONTRA_GAIN, senseBuf);
       let mx = 0;
       for (const ax of [axis.left, axis.right]) for (const v of ax.idx) mx = Math.max(mx, w[v]);
       senseMax = Math.max(senseMax * 0.995, mx);
       for (const ax of [axis.left, axis.right]) for (const v of ax.idx) w[v] /= senseMax;
       sense = w; senseDirty = false; changedNow = true;
     }
-    return { t: now(), pred: camp?.pred ?? null, vmax: camp?.vmax ?? 1, overlay: playing || sense ? sense : null, changed: changedNow };
+    return { t: now(), pred: camp?.pred ?? null, vmax: camp?.vmax ?? 1, gain: fade, overlay: sense, changed: changedNow };
   }
 
   // ring brightness: each play speaker's signal envelope (50 ms RMS at the playhead) times its gain
@@ -424,10 +442,12 @@ export function createListen(deps) {
 
   let mounted = false;
   async function activate() {
+    view?.resume();
     if (!mounted) {
       mounted = true;
       $("#l-cal").textContent = `${CAL_DB_AT_RMS_0_1} dB SPL at RMS ${RMS_REF}`;
       $("#l-contra").textContent = `${Math.round(CONTRA_GAIN * 100)}%`;
+      $("#l-geo").textContent = String(Math.round(Math.abs(headItdS(90)) * 1e6));
       const sp = room.add({ x: 0, z: -1 });            // exactly the readout's trained setup: 0°, 1 m, studio, 0 dB
       sp.sourceId = await probeSource(deps.probes[0].id);
       target = sp.id;
@@ -442,8 +462,16 @@ export function createListen(deps) {
 
   function toggle() { return playing ? stop() : start(); }
 
+  // Leaving the tab: stop, stop drawing the room, suspend the 44.1 kHz context (start() resumes it). The ear
+  // worker stays alive and idles: it only works on messages.
+  function deactivate() {
+    stop();
+    view?.pause();
+    if (ac && ac.state === "running") ac.suspend().catch(() => {});
+  }
+
   return {
-    activate, deactivate: stop, toggle, brainFrame, onBundle,
+    activate, deactivate, toggle, brainFrame, onBundle,
     run: () => run,
     get playing() { return playing; },
     peakDelay: () => deps.bundle()?.meta.peak_delay_s,

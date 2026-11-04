@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { RoomState } from "../../web/room.js";
 import { cochlea, renderBinaural, speakerFilter } from "../../web/ear.js";
 import { EAR_SR } from "../../web/ear-constants.js";
-import { cueSummary, itdText, liveSpecs, offlineL1, playStart, updatePlay } from "../../web/listen.js";
+import { clipKey, cueSummary, itdText, liveSpecs, offlineL1, playStart, sourceChoices, updatePlay } from "../../web/listen.js";
 
 const DIR = new URL("../../data/parity/ear/", import.meta.url);
 const f64 = (f) => { const b = readFileSync(new URL(f, DIR)); return new Float64Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
@@ -103,6 +103,18 @@ const tests = {
     assert.equal(live[0].distanceM, 2);
     room.remove(play.ids[0]);
     assert.equal(liveSpecs(room, play), null, "a play speaker was removed");
+  },
+  sourceKeysCarryNoNames() {
+    const sources = {};
+    const evil = `Theme From "Shaft" <img src=x onerror=alert(1)> & 'co'`;
+    for (const name of [evil, "a"]) sources[clipKey(sources)] = { name };
+    sources["probe:major"] = { name: "Major progression" };
+    assert.deepEqual(Object.keys(sources).filter((k) => k.startsWith("clip:")), ["clip:0", "clip:1"]);
+    for (const k of Object.keys(sources)) assert.match(k, /^(clip:\d+|probe:[a-z]+)$/, "keys are index-only");
+    const ch = sourceChoices([{ id: "major", name: "Major progression" }], sources);
+    assert.deepEqual(ch.map((c) => c.value), ["", "probe:major", "clip:0", "clip:1"], "probe sources are listed once, via the probes");
+    assert.equal(ch[2].label, evil, "the name is a plain-text label (set with textContent)");
+    assert.equal(ch[2].group, "Loaded");
   },
   itdSignIsLabelled() {
     // ear model: ITD > 0 when the LEFT ear leads (Python convention)

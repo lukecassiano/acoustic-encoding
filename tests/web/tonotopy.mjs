@@ -61,6 +61,15 @@ function nonHgVerticesZero() {
   for (let v = 0; v < N; v++) if (!hg.has(v)) assert.equal(w[v], 0);
   assert.ok(w[axis.left.idx[5]] > 0);
 }
-for (const f of [axisOrientation, lowFreqAnterolateral, contralateralDominance, nonHgVerticesZero]) {
+function reusableOutBuffer() {
+  const e = Float64Array.from({ length: N_CH }, (_, c) => 1 + c), z = new Float64Array(N_CH);
+  const ref = sensoryWeights(e, z, axis);
+  const out = new Float32Array(N).fill(7);                  // stale contents must not survive
+  const w = sensoryWeights(e, z, axis, CONTRA_GAIN, out);
+  assert.equal(w, out);
+  assert.deepEqual(Array.from(w), Array.from(ref));
+  assert.throws(() => sensoryWeights(e, z, axis, CONTRA_GAIN, new Float32Array(3)), RangeError);
+}
+for (const f of [axisOrientation, lowFreqAnterolateral, contralateralDominance, nonHgVerticesZero, reusableOutBuffer]) {
   f(); console.log("ok", f.name);
 }

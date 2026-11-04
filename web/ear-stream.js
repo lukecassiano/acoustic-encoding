@@ -83,6 +83,18 @@ export class Renderer {
     s.prev = s.chain; s.chain = chainFor(preset, this.sr); s.preset = preset; s.xk = 0; s.queued = null;
   }
 
+  // Source i has ended: zero its speaker-chain and head-shadow state. Its input is zero from here on, so its
+  // filter outputs are exactly zero while the delay line still drains what was written before. This is
+  // renderBinaural's (and Python's) cut of each source's filter ringing at its own length. Static configuration
+  // only: throws while a preset crossfade is running.
+  endSource(i) {
+    const s = this.src[i];
+    if (!s) throw new RangeError(`Renderer.endSource: no source ${i}`);
+    if (s.prev) throw new Error("Renderer.endSource: a preset crossfade is running");
+    for (const b of s.chain) { b.x1 = 0; b.x2 = 0; b.y1 = 0; b.y2 = 0; }
+    s.x1[0] = s.x1[1] = 0; s.y1[0] = s.y1[1] = 0;
+  }
+
   // inputs: one Float32Array/Float64Array per source, each outL.length samples. Overwrites outL / outR.
   // Allocation-free (runs in the AudioWorklet).
   process(inputs, outL, outR) {

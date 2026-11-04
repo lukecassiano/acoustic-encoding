@@ -81,9 +81,13 @@ export function hgAxis(pial, vertexRegion, nLeft) {
 // sum_c (gL*envL[c] + gR*envR[c]) * exp(-(pos - c/(N_CH-1))^2 / (2 SIGMA^2)); the Gaussian sum
 // is about SIGMA*sqrt(2*pi)*(N_CH-1) ~ 6.2 for a flat envelope, so values are ~6x the envelope.
 // The consumer (Task 9) must normalise/scale for display; this function does not.
-export function sensoryWeights(envL, envR, axis, contraGain = CONTRA_GAIN) {
+// out (optional): a Float32Array(nVertices) to reuse at display rate instead of allocating; it is zeroed first.
+export function sensoryWeights(envL, envR, axis, contraGain = CONTRA_GAIN, out = null) {
   const nV = axis.n ?? Math.max(0, ...axis.left.idx, ...axis.right.idx) + 1;
-  const out = new Float32Array(nV);
+  if (out) {
+    if (out.length !== nV) throw new RangeError(`sensoryWeights: out has ${out.length} entries, need ${nV}`);
+    out.fill(0);
+  } else out = new Float32Array(nV);
   const k = -1 / (2 * SIGMA * SIGMA);
   const drive = (ax, gL, gR) => {
     for (let j = 0; j < ax.idx.length; j++) {

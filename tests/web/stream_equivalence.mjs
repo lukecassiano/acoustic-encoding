@@ -163,6 +163,35 @@ const tests = {
     assert.ok(grew < 1e6, `heap grew ${grew}`);
   },
 
+  endSourceCutsTailsLikeOffline() {
+    // with endSource at each source's own length, the stream equals renderBinaural over its whole output,
+    // tail included (offline filters each source over its own length only)
+    for (const name of ["two_sources", "horn_offaxis"]) {
+      const specs = loadFixture(name);
+      const ref = renderBinaural(specs);
+      const r = new Renderer(EAR_SR);
+      r.setSources(specs.map(({ signal, ...p }) => p));
+      const n = ref.left.length, L = new Float64Array(n), R = new Float64Array(n);
+      let i = 0;
+      while (i < n) {
+        let m = Math.min(128, n - i);
+        for (const s of specs) if (s.signal.length > i && s.signal.length < i + m) m = s.signal.length - i;
+        const ins = specs.map((s) => { const b = new Float32Array(m); if (i < s.signal.length) b.set(s.signal.subarray(i, Math.min(i + m, s.signal.length))); return b; });
+        r.process(ins, L.subarray(i, i + m), R.subarray(i, i + m));
+        i += m;
+        specs.forEach((s, k) => { if (s.signal.length === i) r.endSource(k); });
+      }
+      track("endSource", Math.max(dev(L, ref.left), dev(R, ref.right)));
+    }
+    assert.ok(worst.endSource <= TOL, `endSource ${worst.endSource}`);
+    // refuses during a preset crossfade, and for a missing source
+    const r = new Renderer(EAR_SR);
+    r.setSources([{ azimuthDeg: 0, distanceM: 1, preset: "studio" }]);
+    r.setSources([{ azimuthDeg: 0, distanceM: 1, preset: "horn" }]);
+    assert.throws(() => r.endSource(0), /crossfade/);
+    assert.throws(() => r.endSource(3), RangeError);
+  },
+
   pushAfterFlushThrows() {
     const s = new CochleaStream(EAR_SR); s.flush();
     assert.throws(() => s.push(new Float32Array(4), new Float32Array(4)), /flushed/);

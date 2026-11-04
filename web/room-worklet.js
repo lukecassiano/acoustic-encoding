@@ -58,7 +58,8 @@ class RoomProcessor extends AudioWorkletProcessor {
   }
 
   flushBlock() {
-    this.ear?.postMessage({ type: "block", id: this.id, l: this.blkL.slice(0, this.fill), r: this.blkR.slice(0, this.fill), sent: Date.now() });
+    const l = this.blkL.slice(0, this.fill), r = this.blkR.slice(0, this.fill);
+    this.ear?.postMessage({ type: "block", id: this.id, l, r, sent: Date.now() }, [l.buffer, r.buffer]);
     this.fill = 0;
   }
 
@@ -73,7 +74,20 @@ class RoomProcessor extends AudioWorkletProcessor {
       for (let u = 0; u < m; u++) b[u] = s[p + u];
       for (let u = m; u < n; u++) b[u] = 0;
     }
-    this.renderer.process(this.ins, this.L, this.R);
+    // A source that ends inside this quantum is cut there (Renderer.endSource), as renderBinaural cuts each
+    // source's filter ringing at its own length: what you hear is the model's output, sample for sample.
+    // The quantum is split only at a source's end (the subarrays are the only allocation, once per source).
+    let u0 = 0;
+    while (u0 < n) {
+      let u1 = n;
+      for (const s of this.sig) { const e = s.length - p; if (e > u0 && e < u1) u1 = e; }
+      if (u0 === 0 && u1 === n) this.renderer.process(this.ins, this.L, this.R);
+      else this.renderer.process(this.ins.map((b) => b.subarray(u0, u1)), this.L.subarray(u0, u1), this.R.subarray(u0, u1));
+      for (let i = 0; i < this.sig.length; i++) {
+        if (this.sig[i].length === p + u1) { try { this.renderer.endSource(i); } catch { /* preset fade running: let it ring */ } }
+      }
+      u0 = u1;
+    }
     out[0].set(this.L);
     if (out[1]) out[1].set(this.R);
     for (let u = 0; u < n; u++) {

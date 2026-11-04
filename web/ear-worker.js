@@ -25,8 +25,8 @@ import { cueSummary, offlineL1 } from "./listen.js";
 
 const TRACE = 256;                 // 5.8 ms: a 650 us ITD is ~29 samples of it
 const SPL_TAU_S = 0.3;
-const MAX_LAG_MS = 300;
-const OFFLINE_BLOCK = EAR_SR / 4;  // offline work between yields: short, so live blocks never wait long            // live display only: blocks older than this are skipped, never queued up
+const MAX_LAG_MS = 300;            // live display only: blocks older than this are skipped, never queued up
+const OFFLINE_BLOCK = EAR_SR / 4;  // offline work between yields: short, so live blocks never wait long
 
 let live = null;
 
