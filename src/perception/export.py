@@ -100,45 +100,27 @@ def check_against_results(fingerprints, levels_path, results_path=None):
         raise RuntimeError(f"{levels_path} differs from the levels file {results_path} was computed on")
 
 
-THEORY_FEATURES = {"arousal": ["phon_mean", "onset_rate", "tempo"], "valence": ["mode", "key_clarity"]}
-
-
 def design_names(meta):
-    """Design-column names "<feature>@<delay>" in column order: bands in meta order, within a band
-    delay-major (column = i * F + f), as src.encoding.delayed / web designRows lay them out."""
-    return [f"{nm}@{d}" for band in meta["bands"].values() for d in meta["delays"] for nm in band["names"]]
+    """Design-column names "<feature>@<delay>" in column order: acoustic block then structural, within
+    a band delay-major (column = i * F + f carries delay i, feature f), as web/model.js designRows."""
+    return [f"{nm}@{d}" for band in ("acoustic", "structural")
+            for d in meta["delays"] for nm in meta["bands"][band]["names"]]
 
 
-def theory_constants(L0, L1, y, tr, te):
-    """Training-split constants of readout.theory_baseline (same arithmetic, same order), so that
-    y_mean + slope * (sum_j (x_j - mean_j) / std_j - s_mean) reproduces its predictions. std is the
-    divisor actually used (1.0 for a constant training column). Adds held-out r2 / r on the test split."""
-    out = {}
-    for key, names in THEORY_FEATURES.items():
-        cols = [L1[:, L1_NAMES.index(n)] if n in L1_NAMES else L0[:, L0_NAMES.index(n)] for n in names]
-        mean = [float(c[tr].mean()) for c in cols]
-        std = [float(c[tr].std()) if c[tr].std() > 0 else 1.0 for c in cols]
-        s_tr = np.zeros(len(tr))
-        s_te = np.zeros(len(te))
-        for c, m, sd in zip(cols, mean, std):
-            s_te += (c[te] - m) / sd
-            s_tr += (c[tr] - m) / sd
-        yt = np.asarray(y[key][tr], float)
-        sc = s_tr - s_tr.mean()
-        denom = sc @ sc
-        slope = float(sc @ (yt - yt.mean()) / denom) if denom > 0 else 0.0
-        pred = yt.mean() + slope * (s_te - s_tr.mean())
-        yte = np.asarray(y[key][te], float)
-        out[key] = dict(names=list(names), mean=mean, std=std, s_mean=float(s_tr.mean()), slope=slope,
-                        y_mean=float(yt.mean()),
-                        heldout=dict(r2=float(readout._r2(yte, pred)), r=readout._corr(yte, pred)))
-    return out
+def theory_export(L0, L1, y, tr, te):
+    """readout.theory_constants on the training split, plus held-out r2 / r on the test split."""
+    consts = readout.theory_constants(L0[tr], L1[tr], {k: y[k][tr] for k in RATINGS})
+    pred = readout.theory_baseline(L0[tr], L1[tr], L0[te], L1[te], {k: y[k][tr] for k in RATINGS})
+    for k, c in consts.items():
+        yte = np.asarray(y[k][te], float)
+        c["heldout"] = dict(r2=float(readout._r2(yte, pred[k])), r=readout._corr(yte, pred[k]))
+    return consts
 
 
 def export_listener(sub, lv, ratings, bundle, out_dir, n_boot=N_BOOT, fingerprint=None, design_names=None):
     """lv: dict-like with song_id, group, L1, xbar (and L0, for the theory constants). ratings:
     DataFrame(song_id, valence, arousal). fingerprint: levels.bundle_fingerprint(sub), recorded in
-    readout.json when given. design_names: the 340 "<feature>@<delay>" names (see design_names())."""
+    readout.json when given. design_names (optional; omitted if None, as is theory when lv has no L0): the 340 "<feature>@<delay>" names (see design_names())."""
     sid = np.asarray(lv["song_id"])
     groups = np.asarray(lv["group"])
     merged = merge_ratings(sid, ratings)
@@ -170,8 +152,8 @@ def export_listener(sub, lv, ratings, bundle, out_dir, n_boot=N_BOOT, fingerprin
         doc["design_names"] = list(design_names)
     if "L0" in lv:
         doc["l0_names"] = list(L0_NAMES)
-        doc["theory"] = theory_constants(np.asarray(lv["L0"], float), np.asarray(lv["L1"], float),
-                                         {k: merged[k] for k in RATINGS}, tr, te)
+        doc["theory"] = theory_export(np.asarray(lv["L0"], float), np.asarray(lv["L1"], float),
+                                      {k: merged[k] for k in RATINGS}, tr, te)
     boot = bootstrap(X[tr], Y[tr], groups[tr], mean, std, keep, n_boot,
                 request_seed(sub), label=sub)
     out_dir.mkdir(parents=True, exist_ok=True)

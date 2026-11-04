@@ -1,30 +1,47 @@
-// CAMP simulated listener, room half: browser / Node port of src/ear/room.py (float64 throughout).
+// CAMP simulated listener: browser / Node port of the reference ear (float64 throughout).
 //
-// Speaker colouration (RBJ biquads) -> 1/r gain and r/c delay -> Brown & Duda spherical head
-// (one-pole/one-zero shadow per ear + fractional ITD delay). Azimuth: 0 ahead, +90 listener's left.
-// Checked against the Python implementation by tests/parity/ear_parity.mjs.
+// Room (src/ear/room.py): speaker colouration (RBJ biquads) -> 1/r gain and r/c delay -> Brown & Duda
+// spherical head (one-pole/one-zero shadow per ear + fractional ITD delay). Azimuth: 0 ahead, +90 left.
+// Cochlea (src/ear/cochlea.py): 32-channel ERB-spaced gammatone bank (complex one-poles at baseband),
+// hair cells (rectify, x^0.3, 2nd-order Butterworth low-pass at 1 kHz), 10 ms envelopes, ISO 226-weighted
+// loudness (sone, phon). Brainstem (src/ear/brainstem.py): per-channel windowed ITD (normalized
+// cross-correlation of hair-cell output, parabolic peak), ILD (basilar-membrane energy) and prominence.
+// Checked against the Python implementation, stage by stage, by tests/parity/ear_parity.mjs.
 //
 //   const { left, right } = renderBinaural([{ signal, azimuthDeg: 40, distanceM: 2, preset: "laptop" }]);
+//   const ear = listen([{ signal, azimuthDeg: 40, distanceM: 2 }]);  // { left, right, cues, splDb }
 
-import { ALPHA_MIN, C_SOUND, DIRECTIVITY_FLOOR, EAR_SR, HEAD_RADIUS, MAX_DIST, MIN_DIST, PRESETS, REF_DIST,
-         THETA_MIN_DEG } from "./ear-constants.js";
+import { ALPHA_MIN, C_SOUND, CAL_DB_AT_RMS_0_1, CUE_ENERGY_FLOOR, CUE_HOP_S, CUE_WIN_S, DIRECTIVITY_FLOOR,
+         EAR_SR, F_HI, F_LO, FRAME_S, GT_B, GT_ORDER, HC_EXP, HC_LP_HZ, HEAD_RADIUS, ISO226_AF_FLOOR,
+         ISO226_AF_OFFSET, ISO226_AF_SCALE, ISO226_ALPHA, ISO226_F, ISO226_L_REF, ISO226_LU, ISO226_PHON_REF,
+         ISO226_TF, ITD_MAX_LAG_S, LOUD_EXP, LOUD_K, MAX_DIST, MIN_DIST, N_CH, PHON_LOW_EPS, PHON_LOW_EXP,
+         PHON_LOW_SCALE, PHON_REF, PRESETS, REF_DIST, RMS_REF, SPL_MIN_DB, SPL_RMS_FLOOR, THETA_MIN_DEG }
+  from "./ear-constants.js";
 
 const mod = (a, n) => ((a % n) + n) % n; // Python's % for a positive modulus
 
 // Python's round(): half to even.
-function roundHalfEven(x) {
+export function roundHalfEven(x) {
   const r = Math.round(x);
   return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
 }
 
-// Direct-form-I IIR, a[0] == 1.
+// Direct-form-I IIR, a[0] == 1. Warm-up samples (n < filter order) take the bounds-checked loop; the
+// rest run branch-free with the same accumulation order.
 export function lfilter(b, a, x) {
   const y = new Float64Array(x.length);
-  const nb = b.length, na = a.length;
-  for (let n = 0; n < x.length; n++) {
+  const nb = b.length, na = a.length, warm = Math.min(Math.max(nb, na) - 1, x.length);
+  let n = 0;
+  for (; n < warm; n++) {
     let acc = 0;
     for (let k = 0; k < nb; k++) if (n - k >= 0) acc += b[k] * x[n - k];
     for (let k = 1; k < na; k++) if (n - k >= 0) acc -= a[k] * y[n - k];
+    y[n] = acc;
+  }
+  for (; n < x.length; n++) {
+    let acc = 0;
+    for (let k = 0; k < nb; k++) acc += b[k] * x[n - k];
+    for (let k = 1; k < na; k++) acc -= a[k] * y[n - k];
     y[n] = acc;
   }
   return y;
@@ -96,6 +113,7 @@ export function addDelayed(out, x, seconds, sr) {
 }
 
 export function renderBinaural(sources, sr = EAR_SR) {
+  if (!sources || sources.length === 0) throw new Error("renderBinaural: need at least one source");
   const nIn = Math.max(...sources.map((s) => s.signal.length));
   const maxDelay = MAX_DIST / C_SOUND + HEAD_RADIUS / C_SOUND * (Math.PI / 2 + 1);
   const nOut = nIn + Math.ceil(maxDelay * sr) + 1;
@@ -111,4 +129,273 @@ export function renderBinaural(sources, sr = EAR_SR) {
     }
   }
   return { left, right };
+}
+
+// ---------------------------------------------------------------- cochlea (src/ear/cochlea.py)
+
+// Glasberg & Moore equivalent rectangular bandwidth (Hz).
+export const erb = (f) => 24.7 * (4.37 * f / 1000 + 1);
+
+// n centre frequencies (Hz) equally spaced on the ERB-number scale between lo and hi (np.linspace).
+export function erbSpace(n = N_CH, lo = F_LO, hi = F_HI) {
+  const e = (f) => 21.4 * Math.log10(4.37 * f / 1000 + 1);
+  const start = e(lo), stop = e(hi), step = (stop - start) / (n - 1);
+  const out = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = n > 1 && i === n - 1 ? stop : i * step + start;
+    out[i] = (10 ** (v / 21.4) - 1) * 1000 / 4.37;
+  }
+  return out;
+}
+
+// np.interp (clamped at both ends).
+function interp(x, xp, fp) {
+  const last = xp.length - 1;
+  if (x <= xp[0]) return fp[0];
+  if (x >= xp[last]) return fp[last];
+  let j = 0;
+  while (xp[j + 1] <= x) j++;
+  return (fp[j + 1] - fp[j]) / (xp[j + 1] - xp[j]) * (x - xp[j]) + fp[j];
+}
+
+const LOG_ISO226_F = ISO226_F.map(Math.log);
+
+// Equal-loudness contour (dB SPL) of `phon` at `freqs`, ISO 226:2003 section 4.1 (see cochlea.py).
+export function iso226Contour(phon, freqs) {
+  return Float64Array.from(freqs, (f) => {
+    const lf = Math.log(f);
+    const a = interp(lf, LOG_ISO226_F, ISO226_ALPHA), lu = interp(lf, LOG_ISO226_F, ISO226_LU),
+          tf = interp(lf, LOG_ISO226_F, ISO226_TF);
+    const af = ISO226_AF_SCALE * (10 ** (0.025 * phon) - ISO226_AF_OFFSET)
+             + (ISO226_AF_FLOOR * 10 ** ((tf + lu) / 10 - 9)) ** a;
+    return 10 / a * Math.log10(af) - lu + ISO226_L_REF;
+  });
+}
+
+// Outer + middle-ear power weighting per channel: the inverted ISO226_PHON_REF-phon contour.
+export function isoWeights(cfs) {
+  return iso226Contour(ISO226_PHON_REF, cfs).map((c) => 10 ** (-(c - ISO226_PHON_REF) / 10));
+}
+
+// Gammatone one-pole coefficient for channel cf: exp(-2 pi GT_B ERB(cf) / sr); each stage's gain is 1 - pole.
+export const gammatonePole = (cf, sr) => Math.exp(-2 * Math.PI * GT_B * erb(cf) / sr);
+
+// Gammatone bank -> N_CH Float64Arrays, unit gain at each cf. Per channel: shift down by cf, GT_ORDER
+// complex one-poles y = (1 - p) z + p y[-1] on separate real / imaginary parts, shift back, take 2 Re.
+export function gammatone(x, cfs, sr) {
+  const st = new Float64Array(2 * GT_ORDER);  // one-pole states [re0, im0, re1, im1, ...]
+  return Array.from(cfs, (f) => gammatoneChannel(x, f, sr, new Float64Array(x.length), st));
+}
+
+// The shift phasor e^{j th}, th = -2 pi f t / sr, is exact (as cochlea.py computes it) every
+// GT_RESYNC samples and advanced by rotation in between: cos/sin of a phase that grows to ~1e6 rad
+// dominate the cost otherwise, and the rotation drifts by only ~GT_RESYNC ulps before each resync.
+const GT_RESYNC = 128;
+
+export function gammatoneChannel(x, f, sr, o, st) {
+  const p = gammatonePole(f, sr), g = 1 - p, n = x.length;
+  const dth = -2 * Math.PI * f / sr, cd = Math.cos(dth), sd = Math.sin(dth);
+  st.fill(0);
+  let c = 1, s = 0;
+  for (let t = 0; t < n; t++) {
+    if (t % GT_RESYNC === 0) {
+      const th = -2 * Math.PI * f * t / sr;
+      c = Math.cos(th); s = Math.sin(th);
+    } else {
+      const c1 = c * cd - s * sd;
+      s = s * cd + c * sd; c = c1;
+    }
+    let zr = x[t] * c, zi = x[t] * s;  // x e^{j th}
+    for (let k = 0; k < 2 * GT_ORDER; k += 2) {
+      zr = st[k] = p * st[k] + g * zr;
+      zi = st[k + 1] = p * st[k + 1] + g * zi;
+    }
+    o[t] = 2 * (zr * c + zi * s);  // 2 Re(z e^{-j th})
+  }
+  return o;
+}
+
+// scipy.signal.butter(N, wn) low-pass (wn normalized to Nyquist), built as scipy builds it: analog
+// prototype poles -exp(j pi m / 2N) -> lp2lp to the prewarped 4 tan(pi wn / 2) -> bilinear at fs = 2
+// (zeros at -1) -> zpk2tf. Returns [b, a].
+const cmul = ([a, b], [c, d]) => [a * c - b * d, a * d + b * c];
+const cdiv = ([a, b], [c, d]) => {  // Smith's algorithm, as numpy
+  if (Math.abs(c) >= Math.abs(d)) { const r = d / c, den = c + d * r; return [(a + b * r) / den, (b - a * r) / den]; }
+  const r = c / d, den = c * r + d; return [(a * r + b) / den, (b * r - a) / den];
+};
+const poly = (roots) => roots.reduce((acc, z) => {  // np.poly: successive convolution with [1, -z]
+  const out = Array.from({ length: acc.length + 1 }, () => [0, 0]);
+  acc.forEach((c, i) => {
+    out[i] = [out[i][0] + c[0], out[i][1] + c[1]];
+    const m = cmul(c, [-z[0], -z[1]]);
+    out[i + 1] = [out[i + 1][0] + m[0], out[i + 1][1] + m[1]];
+  });
+  return out;
+}, [[1, 0]]);
+
+export function butterLowpass(N, wn) {
+  const fs = 2, fs2 = 2 * fs, warped = 2 * fs * Math.tan(Math.PI * wn / fs);
+  const p = [];
+  for (let m = -N + 1; m < N; m += 2) {
+    const ang = Math.PI * m / (2 * N);
+    p.push([-Math.cos(ang) * warped, -Math.sin(ang) * warped]);  // buttap pole, scaled by lp2lp
+  }
+  const k = warped ** N;
+  const pz = p.map((q) => cdiv([fs2 + q[0], q[1]], [fs2 - q[0], -q[1]]));
+  const den = p.reduce((acc, q) => cmul(acc, [fs2 - q[0], -q[1]]), [1, 0]);
+  const kz = k * cdiv([1, 0], den)[0];
+  const b = poly(Array.from({ length: N }, () => [-1, 0])).map((c) => kz * c[0]);
+  const a = poly(pz).map((c) => c[0]);
+  return [b, a];
+}
+
+// Hair-cell low-pass coefficients: butter(2, HC_LP_HZ / (sr / 2)) -> [b, a].
+export const hcLowpass = (sr) => butterLowpass(2, HC_LP_HZ / (sr / 2));
+
+// Biquad (a[0] == 1) in scipy lfilter's direct form II transposed, in place on x.
+export function biquadDf2t([b0, b1, b2], [, a1, a2], x) {
+  let z0 = 0, z1 = 0;
+  for (let n = 0; n < x.length; n++) {
+    const xn = x[n], yn = z0 + b0 * xn;
+    z0 = z1 + xn * b1 - yn * a1;
+    z1 = xn * b2 - yn * a2;
+    x[n] = yn;
+  }
+  return x;
+}
+
+// Hair cells: half-wave rectify, compress (HC_EXP), low-pass at HC_LP_HZ (2nd-order Butterworth).
+export function hairCells(bm, sr) {
+  const [b, a] = hcLowpass(sr);
+  return bm.map((ch) => {
+    const y = new Float64Array(ch.length);
+    for (let t = 0; t < ch.length; t++) { const v = ch[t]; y[t] = v > 0 ? v ** HC_EXP : 0; }  // max(v, 0) ** HC_EXP
+    return biquadDf2t(b, a, y);
+  });
+}
+
+export const frameLen = (sr) => roundHalfEven(FRAME_S * sr);
+
+// 10 ms frame means of each channel (trailing partial frame dropped); of its square when `square`.
+export function frames(chs, sr, square = false) {
+  const k = frameLen(sr);
+  return chs.map((ch) => {
+    const nf = Math.floor(ch.length / k), out = new Float64Array(nf);
+    for (let i = 0; i < nf; i++) {
+      let s = 0;
+      if (square) for (let j = i * k, e = j + k; j < e; j++) s += ch[j] * ch[j];
+      else for (let j = i * k, e = j + k; j < e; j++) s += ch[j];
+      out[i] = s / k;
+    }
+    return out;
+  });
+}
+
+// {sone, phon (n_frames), specific (N_CH rows of n_frames)} from basilar-membrane output.
+export function loudness(bm, sr) {
+  const w = isoWeights(erbSpace(bm.length));
+  const power = frames(bm, sr, true);
+  const specific = power.map((row, i) => row.map((pw) => LOUD_K * (w[i] * pw) ** LOUD_EXP));
+  const nf = specific.length ? specific[0].length : 0;
+  const sone = new Float64Array(nf), phon = new Float64Array(nf);
+  for (const row of specific) for (let t = 0; t < nf; t++) sone[t] += row[t];
+  for (let t = 0; t < nf; t++) {
+    const s = sone[t];
+    const ph = s >= 1 ? PHON_REF + 10 * Math.log2(Math.max(s, 1)) : PHON_LOW_SCALE * (s + PHON_LOW_EPS) ** PHON_LOW_EXP;
+    phon[t] = Math.max(ph, 0);
+  }
+  return { sone, phon, specific };
+}
+
+export function cochlea(x, sr = EAR_SR) {
+  const cfs = erbSpace();
+  const bm = gammatone(x, cfs, sr);
+  const hc = hairCells(bm, sr);
+  return { cfs, bm, hc, env: frames(hc, sr), loud: loudness(bm, sr) };
+}
+
+// ---------------------------------------------------------------- brainstem (src/ear/brainstem.py)
+
+// Cue windowing at sr: window and hop (samples), max ITD lag (samples), window count for n samples.
+export function cueWindowing(sr) {
+  const win = roundHalfEven(CUE_WIN_S * sr), hop = roundHalfEven(CUE_HOP_S * sr);
+  const maxLag = roundHalfEven(ITD_MAX_LAG_S * sr);
+  return { win, hop, maxLag, nWindows: (n) => (n < win ? 0 : 1 + Math.floor((n - win) / hop)) };
+}
+
+// ILD (dB, positive when left is louder) from the two ears' window energies.
+export const ildFromEnergy = (el, er) =>
+  10 * Math.log10(Math.max(el, CUE_ENERGY_FLOOR) / Math.max(er, CUE_ENERGY_FLOOR));
+
+// ITD (s; NaN when no correlation is positive) and prominence from one window's normalized
+// cross-correlation r[0..2m] (index k is lag k - m): first argmax, parabolic interpolation when the
+// peak is interior and concave.
+export function itdFromCorrelation(r, m, sr) {
+  let k = 0, rmin = r[0];
+  for (let i = 1; i <= 2 * m; i++) { if (r[i] > r[k]) k = i; if (r[i] < rmin) rmin = r[i]; }
+  const peak = r[k], rm1 = r[Math.max(k - 1, 0)], rp1 = r[Math.min(k + 1, 2 * m)];
+  const den = rm1 - 2 * peak + rp1;
+  const frac = k > 0 && k < 2 * m && den < 0 ? 0.5 * (rm1 - rp1) / den : 0;
+  return peak > 0 ? { itd: (k - m + frac) / sr, prominence: (peak - rmin) / peak } : { itd: NaN, prominence: 0 };
+}
+
+// sum_{t < len} x[i + t] y[j + t].
+export function dot(x, i, y, j, len) {
+  let s = 0;
+  for (let t = i, u = j, e = i + len; t < e; t++, u++) s += x[t] * y[u];
+  return s;
+}
+
+// Per-channel, per-window ITD (s, positive when the left ear leads), ILD (dB) and prominence; see
+// brainstem.py. Input shorter than one window gives zero-length rows.
+//
+// The cross-correlation sum over a window is split into hop-long blocks (each shared by the
+// overlapping windows) plus the remainder: r_w[k] = sum_{j < q} B[w + j][k] + rest, q = floor(win / hop).
+// Same sum as brainstem.py, about half the multiply-adds (win = 2 hop + 1 at 44.1 kHz).
+export function cues(left, right, sr) {
+  const { win, hop, maxLag: m, nWindows } = cueWindowing(sr);
+  const nCh = left.hc.length, n = left.hc[0].length, nWin = nWindows(n);
+  const itdS = [], ildDb = [], prominence = [];
+  const L = 2 * m + 1, q = Math.floor(win / hop), rest = win - q * hop, nBlk = nWin ? nWin - 1 + q : 0;
+  const r = new Float64Array(L), rp = new Float64Array(n + 2 * m), B = new Float64Array(nBlk * L);
+  for (let c = 0; c < nCh; c++) {
+    const itd = new Float64Array(nWin), ild = new Float64Array(nWin), prom = new Float64Array(nWin);
+    const lb = left.bm[c], rb = right.bm[c], lh = left.hc[c];
+    rp.set(right.hc[c], m);  // R padded by m zeros each side so every lag has a full window
+    for (let b = 0; b < nBlk; b++)  // block b: samples [b hop, (b + 1) hop); lag k - m at rp offset k
+      for (let k = 0; k < L; k++) B[b * L + k] = dot(lh, b * hop, rp, b * hop + k, hop);
+    for (let w = 0; w < nWin; w++) {
+      const s0 = w * hop, sr0 = s0 + q * hop;
+      ild[w] = ildFromEnergy(dot(lb, s0, lb, s0, win), dot(rb, s0, rb, s0, win));
+      const norm = Math.max(Math.sqrt(dot(lh, s0, lh, s0, win) * dot(rp, s0 + m, rp, s0 + m, win)), CUE_ENERGY_FLOOR);
+      for (let k = 0; k < L; k++) {
+        let acc = 0;
+        for (let j = 0; j < q; j++) acc += B[(w + j) * L + k];
+        r[k] = (acc + dot(lh, sr0, rp, sr0 + k, rest)) / norm;
+      }
+      const cue = itdFromCorrelation(r, m, sr);
+      itd[w] = cue.itd; prom[w] = cue.prominence;
+    }
+    itdS.push(itd); ildDb.push(ild); prominence.push(prom);
+  }
+  return { itdS, ildDb, prominence };
+}
+
+// Level at the ear (dB SPL): CAL_DB_AT_RMS_0_1 at RMS RMS_REF, floored at SPL_MIN_DB.
+export function splDb(sig) {
+  let s = 0;
+  for (let i = 0; i < sig.length; i++) s += sig[i] * sig[i];
+  const rms = Math.sqrt(s / sig.length);
+  return Math.max(SPL_MIN_DB, CAL_DB_AT_RMS_0_1 + 20 * Math.log10(Math.max(rms, SPL_RMS_FLOOR) / RMS_REF));
+}
+
+// Ear-canal signals -> cochlear output per ear, binaural cues, and the level at each ear (dB SPL).
+export function hear(left, right, sr = EAR_SR) {
+  const cl = cochlea(left, sr), cr = cochlea(right, sr);
+  return { left: cl, right: cr, cues: cues(cl, cr, sr), splDb: [splDb(left), splDb(right)] };
+}
+
+export function listen(sources) {
+  const { left, right } = renderBinaural(sources);
+  return hear(left, right);
 }

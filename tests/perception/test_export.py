@@ -156,18 +156,67 @@ def _export(tmp_path, seed=0, **kw):
     return lv, ratings, bundle, X, json.loads((tmp_path / "readout.json").read_text())
 
 
+def _old_theory_baseline(L0_tr, L1_tr, L0_te, L1_te, y_tr, l0_names=L0_NAMES, l1_names=L1_NAMES):
+    """Verbatim copy of readout.theory_baseline before the constants were factored out."""
+    def _z(tr, te):
+        sd = tr.std()
+        return (te - tr.mean()) / (sd if sd > 0 else 1.0), (tr - tr.mean()) / (sd if sd > 0 else 1.0)
+
+    def col(L0, L1, name):
+        if name in l1_names:
+            return np.asarray(L1)[:, l1_names.index(name)]
+        return np.asarray(L0)[:, l0_names.index(name)]
+
+    def score(names):
+        s_tr = np.zeros(len(L0_tr))
+        s_te = np.zeros(len(L0_te))
+        for nm in names:
+            tr = col(L0_tr, L1_tr, nm).astype(float)
+            te = col(L0_te, L1_te, nm).astype(float)
+            z_te, z_tr = _z(tr, te)
+            s_tr += z_tr
+            s_te += z_te
+        return s_tr, s_te
+
+    out = {}
+    for key, names in (("arousal", ["phon_mean", "onset_rate", "tempo"]),
+                       ("valence", ["mode", "key_clarity"])):
+        s_tr, s_te = score(names)
+        y = np.asarray(y_tr[key], float)
+        sc = s_tr - s_tr.mean()
+        denom = sc @ sc
+        slope = (sc @ (y - y.mean()) / denom) if denom > 0 else 0.0
+        out[key] = y.mean() + slope * (s_te - s_tr.mean())
+    return out
+
+
+def test_theory_baseline_bit_identical_to_old_with_constant_column():
+    rng = np.random.default_rng(5)
+    n = 80
+    L0, L1 = rng.normal(size=(n, len(L0_NAMES))), rng.normal(size=(n, len(L1_NAMES)))
+    tr, te = np.arange(60), np.arange(60, n)
+    L0[tr, L0_NAMES.index("mode")] = 1.0  # constant on train: the sd == 0 branch
+    L0[te, L0_NAMES.index("mode")] = rng.normal(size=len(te))
+    y = {k: rng.normal(size=n) for k in export.RATINGS}
+    assert readout.theory_constants(L0[tr], L1[tr], y_tr={k: v[tr] for k, v in y.items()})["valence"]["std"][0] == 1.0
+    new = readout.theory_baseline(L0[tr], L1[tr], L0[te], L1[te], {k: v[tr] for k, v in y.items()})
+    old = _old_theory_baseline(L0[tr], L1[tr], L0[te], L1[te], {k: v[tr] for k, v in y.items()})
+    for k in export.RATINGS:
+        assert np.array_equal(new[k], old[k])
+
+
 def test_theory_constants_reproduce_baseline(tmp_path):
     lv, ratings, bundle, X, doc = _export(tmp_path, design_names=DESIGN_NAMES)
     merged = export.merge_ratings(lv["song_id"], ratings)
     tr, te = export.deam_split(lv["group"], merged["rated"])
-    ref = readout.theory_baseline(lv["L0"][tr], lv["L1"][tr], lv["L0"][te], lv["L1"][te],
-                                  {k: merged[k][tr] for k in export.RATINGS})
+    ref = _old_theory_baseline(lv["L0"][tr], lv["L1"][tr], lv["L0"][te], lv["L1"][te],
+                               {k: merged[k][tr] for k in export.RATINGS})
     assert doc["l0_names"] == L0_NAMES
-    for k, names in (("arousal", ["phon_mean", "onset_rate", "tempo"]), ("valence", ["mode", "key_clarity"])):
+    for k in export.RATINGS:
         t = doc["theory"][k]
-        assert t["names"] == names and len(t["mean"]) == len(t["std"]) == len(names)
+        assert t["names"] == readout.THEORY_FEATURES[k]
         z = 0.0
-        for nm, m, sd in zip(names, t["mean"], t["std"]):
+        for nm, m, sd in zip(t["names"], t["mean"], t["std"]):
             col = lv["L1"][te, L1_NAMES.index(nm)] if nm in L1_NAMES else lv["L0"][te, L0_NAMES.index(nm)]
             z = z + (col - m) / sd
         pred = t["y_mean"] + t["slope"] * (z - t["s_mean"])
@@ -177,6 +226,15 @@ def test_theory_constants_reproduce_baseline(tmp_path):
         assert abs(t["heldout"]["r"] - readout._corr(y, ref[k])) < 1e-12
 
 
+def test_design_names_order():
+    meta = dict(delays=[1, 2, 3],
+                bands=dict(structural=dict(names=["s0"]), acoustic=dict(names=["a0", "a1"])))
+    got = export.design_names(meta)
+    assert got == ["a0@1", "a1@1", "a0@2", "a1@2", "a0@3", "a1@3", "s0@1", "s0@2", "s0@3"]
+    F, i, f = 2, 2, 1
+    assert got[i * F + f] == "a1@3"  # column i*F+f: delay index i, feature f
+
+
 def test_xbar_mean_attribution_exact(tmp_path):
     lv, ratings, bundle, X, doc = _export(tmp_path, design_names=DESIGN_NAMES)
     assert len(doc["design_names"]) == 340 and doc["design_names"] == DESIGN_NAMES
@@ -184,18 +242,33 @@ def test_xbar_mean_attribution_exact(tmp_path):
     tr, _ = export.deam_split(lv["group"], merged["rated"])
     xm = np.array(doc["xbar_train_mean"])
     assert np.allclose(xm, lv["xbar"][tr].mean(0), atol=1e-12)
-    keep, std = np.array(doc["keep"]), np.array(doc["scaler_std"])
+    keep, mean, std = np.array(doc["keep"]), np.array(doc["scaler_mean"]), np.array(doc["scaler_std"])
     W, R, n1 = bundle["W_region"], bundle["W_region"].shape[1], len(L1_NAMES)
+    blocks = {"ear": (slice(0, n1), None), "acoustic": (slice(n1, n1 + R), bundle["acoustic_cols"]),
+              "structural": (slice(n1 + R, n1 + 2 * R), bundle["structural_cols"])}
+    pos = {int(j): k for k, j in enumerate(keep)}  # page column -> index in kept space
     for rating in export.RATINGS:
-        coef = np.zeros(X.shape[1])
-        coef[keep] = np.array(doc["coef"][rating]) / std  # per-feature weight in raw page units
-        for path, cols, off in (("acoustic", bundle["acoustic_cols"], n1),
-                                ("structural", bundle["structural_cols"], n1 + R)):
-            wf = W[cols] @ coef[off:off + R]  # per design column
-            for i in (0, 10, 33, 50, 80):
-                xb = lv["xbar"][i, cols]
-                direct = (xb @ W[cols] - xm[cols] @ W[cols]) @ coef[off:off + R]
-                assert abs(direct - (xb - xm[cols]) @ wf) < 1e-9
+        coef = np.array(doc["coef"][rating])
+        for i in (0, 10, 33, 50, 80):
+            total = doc["intercept"][rating]
+            for name, (sl, cols) in blocks.items():
+                idx = [j for j in range(sl.start, sl.stop) if j in pos]
+                k = np.array([pos[j] for j in idx])
+                z = (X[i, idx] - mean[k]) / std[k]
+                contrib = float(z @ coef[k])
+                total += contrib
+                if cols is not None:
+                    # (a) the page columns are the block products of xbar with the region weights
+                    assert np.allclose(X[i, sl], lv["xbar"][i, cols] @ W[cols], atol=1e-12)
+                    # (b) exact attribution to design columns, centred on the training mean of xbar
+                    w = np.zeros(R)
+                    w[[j - sl.start for j in idx]] = coef[k] / std[k]
+                    direct = (lv["xbar"][i, cols] - xm[cols]) @ (W[cols] @ w)
+                    assert abs(contrib - direct) < 1e-9
+                    # the mean-centring term of the standardizer equals xm @ W (linearity)
+                    assert np.allclose(mean[k], (xm[cols] @ W[cols])[[j - sl.start for j in idx]], atol=1e-9)
+            # (c) pathways + intercept reproduce the exported model's prediction
+            assert abs(total - apply(doc, X[i], rating)) < 1e-9
 
 
 def test_existing_fields_unchanged(tmp_path):

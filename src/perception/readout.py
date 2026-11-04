@@ -125,6 +125,39 @@ def _z(tr, te):
     return (te - tr.mean()) / (sd if sd > 0 else 1.0), (tr - tr.mean()) / (sd if sd > 0 else 1.0)
 
 
+THEORY_FEATURES = {"arousal": ["phon_mean", "onset_rate", "tempo"], "valence": ["mode", "key_clarity"]}
+
+
+def _theory_col(L0, L1, name, l0_names, l1_names):
+    if name in l1_names:
+        return np.asarray(L1)[:, l1_names.index(name)].astype(float)
+    return np.asarray(L0)[:, l0_names.index(name)].astype(float)
+
+
+def theory_constants(L0_tr, L1_tr, y_tr, l0_names=L0_NAMES, l1_names=L1_NAMES):
+    """Training-split constants of the theory baseline, per rating:
+    {names, mean, std, s_mean, slope, y_mean}, so that a prediction is
+    y_mean + slope * (sum_j (x_j - mean_j) / std_j - s_mean). std is the divisor actually used
+    (1.0 for a constant training column). y_tr: {"arousal": (n_tr,), "valence": (n_tr,)}."""
+    out = {}
+    for key, names in THEORY_FEATURES.items():
+        mean, std = [], []
+        s_tr = np.zeros(len(L0_tr))
+        for nm in names:
+            tr = _theory_col(L0_tr, L1_tr, nm, l0_names, l1_names)
+            sd = tr.std()
+            mean.append(float(tr.mean()))
+            std.append(float(sd if sd > 0 else 1.0))
+            s_tr += (tr - tr.mean()) / (sd if sd > 0 else 1.0)
+        y = np.asarray(y_tr[key], float)
+        sc = s_tr - s_tr.mean()
+        denom = sc @ sc
+        slope = (sc @ (y - y.mean()) / denom) if denom > 0 else 0.0
+        out[key] = dict(names=list(names), mean=mean, std=std, s_mean=float(s_tr.mean()),
+                        slope=float(slope), y_mean=float(y.mean()))
+    return out
+
+
 def theory_baseline(L0_tr, L1_tr, L0_te, L1_te, y_tr, l0_names=L0_NAMES, l1_names=L1_NAMES):
     """Hand-built affect predictor with no fitted weights beyond a 1-D calibration.
 
@@ -133,34 +166,16 @@ def theory_baseline(L0_tr, L1_tr, L0_te, L1_te, y_tr, l0_names=L0_NAMES, l1_name
     key_clarity in L0). Each feature is z-scored with TRAINING mean/sd only.
       arousal score = z(phon_mean) + z(onset_rate) + z(tempo)
       valence score = z(mode) + z(key_clarity)
-    Each score is mapped to the rating scale by a least-squares line fit on train, then applied
-    to test. Returns {"arousal": (n_te,), "valence": (n_te,)} test predictions.
+    Each score is mapped to the rating scale by a least-squares line fit on train (theory_constants),
+    then applied to test. Returns {"arousal": (n_te,), "valence": (n_te,)} test predictions.
     """
-    def col(L0, L1, name):
-        if name in l1_names:
-            return np.asarray(L1)[:, l1_names.index(name)]
-        return np.asarray(L0)[:, l0_names.index(name)]
-
-    def score(names):
-        s_tr = np.zeros(len(L0_tr))
-        s_te = np.zeros(len(L0_te))
-        for nm in names:
-            tr = col(L0_tr, L1_tr, nm).astype(float)
-            te = col(L0_te, L1_te, nm).astype(float)
-            z_te, z_tr = _z(tr, te)
-            s_tr += z_tr
-            s_te += z_te
-        return s_tr, s_te
-
+    consts = theory_constants(L0_tr, L1_tr, y_tr, l0_names, l1_names)
     out = {}
-    for key, names in (("arousal", ["phon_mean", "onset_rate", "tempo"]),
-                       ("valence", ["mode", "key_clarity"])):
-        s_tr, s_te = score(names)
-        y = np.asarray(y_tr[key], float)
-        sc = s_tr - s_tr.mean()
-        denom = sc @ sc
-        slope = (sc @ (y - y.mean()) / denom) if denom > 0 else 0.0
-        out[key] = y.mean() + slope * (s_te - s_tr.mean())
+    for key, c in consts.items():
+        s_te = np.zeros(len(L0_te))
+        for nm, m, sd in zip(c["names"], c["mean"], c["std"]):
+            s_te += (_theory_col(L0_te, L1_te, nm, l0_names, l1_names) - m) / sd
+        out[key] = c["y_mean"] + c["slope"] * (s_te - c["s_mean"])
     return out
 
 
