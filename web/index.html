@@ -9,7 +9,7 @@
 :root {
   --paper: #F2ECE1; --paper-2: #F8F4EC; --ink: #221D18; --ink-2: #5F574D; --ink-3: #8C8376; --rule: #DDD3C3;
   --pos: #D2466A; --neg: #4C61B5; --lit: #E7C1C0; --hl: #8E7BD8; --ablated: #6D645B;
-  --gyrus: #DED5C7; --sulcus: #A69B8B; --blob-a: #F1B9C7; --blob-b: #CBC2EF; --scan-bg: #0B0A09;
+  --gyrus: #DED5C7; --sulcus: #A69B8B; --blob-a: #F1B9C7; --blob-b: #CBC2EF; --scan-bg: #0B0A09; --sense: #1E9C86;
   --font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --font-ui: "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -18,13 +18,13 @@
   :root:not([data-theme="light"]) {
     --paper: #17140F; --paper-2: #211D17; --ink: #F1EBDF; --ink-2: #B9AFA0; --ink-3: #847A6C; --rule: #352F27;
     --pos: #F06C8C; --neg: #8597F2; --lit: #5C3F46; --hl: #A897F2; --ablated: #0D0B08;
-    --gyrus: #77705F; --sulcus: #474137; --blob-a: #4F2433; --blob-b: #2C2853; --scan-bg: #000000; color-scheme: dark;
+    --gyrus: #77705F; --sulcus: #474137; --blob-a: #4F2433; --blob-b: #2C2853; --scan-bg: #000000; --sense: #46D6B4; color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --paper: #17140F; --paper-2: #211D17; --ink: #F1EBDF; --ink-2: #B9AFA0; --ink-3: #847A6C; --rule: #352F27;
   --pos: #F06C8C; --neg: #8597F2; --lit: #5C3F46; --hl: #A897F2; --ablated: #0D0B08;
-  --gyrus: #77705F; --sulcus: #474137; --blob-a: #4F2433; --blob-b: #2C2853; --scan-bg: #000000; color-scheme: dark;
+  --gyrus: #77705F; --sulcus: #474137; --blob-a: #4F2433; --blob-b: #2C2853; --scan-bg: #000000; --sense: #46D6B4; color-scheme: dark;
 }
 
 html, body { height: 100%; }
@@ -192,6 +192,66 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .notes p { margin: 0; font-size: 13.5px; color: var(--ink-2); max-width: 62ch; }
 .eq { font: italic 17px var(--font-display); color: var(--ink); white-space: nowrap; }
 
+
+/* ---- top-level tabs: Encoding (the page above) / Listen / Analysis */
+.tabs { display: flex; gap: 2px; align-self: flex-end; }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px 7px; cursor: pointer; font: italic 500 17px/1.1 var(--font-display); color: var(--ink-2); }
+.tabs button[aria-selected="true"] { border-bottom-color: var(--ink); color: var(--ink); }
+.app:not([data-tab="encoding"]) [data-pane="encoding"], .app:not([data-tab="listen"]) [data-pane="listen"],
+.app:not([data-tab="analysis"]) [data-pane="analysis"], .app[data-tab="analysis"] > .stage { display: none !important; }
+.app[data-tab="listen"], .app[data-tab="analysis"] { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "pane"; grid-template-rows: auto 1fr; }
+[data-pane="listen"], [data-pane="analysis"] { grid-area: pane; min-width: 0; }
+
+/* the source of every claim: one chip style for all four kinds */
+.tag { display: inline-block; font: 500 10px/1.6 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; padding: 0 6px; border: 1px solid var(--rule); border-radius: 4px; color: var(--ink-2); vertical-align: middle; white-space: nowrap; }
+
+/* ---- Listen */
+.ltab { display: grid; grid-template-columns: 290px minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "spk room brain" "spk ears ears" "lnotes lnotes lnotes"; gap: 16px 28px; }
+.lspk { grid-area: spk; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.lroom, .lbrain { display: grid; grid-template-rows: auto 480px auto; gap: 8px; min-width: 0; align-content: start; }
+.lroom { grid-area: room; } .lbrain { grid-area: brain; }
+.ltab h2 { margin: 0; }
+#room { width: 100%; height: 100%; display: block; touch-action: none; border-radius: 14px; background: var(--paper-2); }
+.lbrain .stage { grid-area: auto; min-height: 0; }
+.app[data-tab="listen"] .viewbar [data-view="slices"], .app[data-tab="listen"] .viewbar .sep,
+.app[data-tab="listen"] .stage .readout, .app[data-tab="listen"] #lit-note { display: none; }
+.caption { margin: 0; font-size: 12.5px; color: var(--ink-2); max-width: 70ch; }
+.caption .tag { margin-right: 4px; }
+.spk-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.spk { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--paper-2); cursor: pointer; }
+.spk.target { box-shadow: inset 3px 0 0 var(--ink); }
+.spk-head { display: flex; align-items: center; gap: 8px; }
+.spk-head i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.spk-head b { font: 600 13.5px var(--font-ui); }
+.spk-pos { font: 11.5px var(--font-mono); color: var(--ink-2); margin-left: auto; }
+.spk-x { background: none; border: 0; cursor: pointer; font-size: 16px; color: var(--ink-3); padding: 0 2px; }
+.spk-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.spk-row select { grid-column: 2 / 4; min-width: 0; }
+.spk-row output { font: 11.5px var(--font-mono); min-width: 44px; text-align: right; }
+.spk .seg label { font-size: 12px; }
+.spk-reset, #spk-add { justify-self: start; background: none; border: 1px solid var(--rule); border-radius: 999px; padding: 3px 10px; font: 11.5px var(--font-mono); color: var(--ink-2); cursor: pointer; }
+#spk-add { margin-top: 8px; }
+#spk-add:disabled { opacity: .5; cursor: not-allowed; }
+.lplay { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
+.lclock { font: 800 34px/0.9 var(--font-display); font-variation-settings: "opsz" 144; font-variant-numeric: tabular-nums lining-nums; }
+.lclock small { font: 400 15px var(--font-display); color: var(--ink-3); }
+.stale { align-self: flex-start; font: 500 11.5px var(--font-mono); color: var(--paper); background: var(--neg); border-radius: 4px; padding: 1px 7px; }
+.lears { grid-area: ears; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr); gap: 16px 28px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.ear { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.ear canvas { width: 100%; height: 64px; display: block; image-rendering: pixelated; border-radius: 6px; }
+.ear .axis { display: flex; justify-content: space-between; gap: 8px; font: 10.5px var(--font-mono); color: var(--ink-3); }
+.cue { font: 600 18px/1.25 var(--font-display); }
+.lnotes { grid-area: lnotes; }
+#analysis-tab { min-height: 200px; }
+
+@media (max-width: 1180px) {
+  .ltab { grid-template-columns: 290px minmax(0, 1fr); grid-template-areas: "spk room" "spk brain" "ears ears" "lnotes lnotes"; }
+}
+@media (max-width: 760px) {
+  .ltab { grid-template-columns: minmax(0, 1fr); grid-template-areas: "room" "brain" "spk" "ears" "lnotes"; }
+  .lears { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 1080px) {
   .app { grid-template-columns: minmax(0, 1fr) 300px; grid-template-areas: "top top" "stage regions" "timeline regions" "metrics regions" "listen listen" "notes notes"; }
   .listen { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 28px; }
@@ -210,14 +270,19 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .status i { animation: none; } }
 </style>
 
-<div class="app">
+<div class="app" data-tab="encoding">
   <header class="top">
     <div class="brand">
       <h1 class="wordmark">CAMP</h1>
       <p class="expansion">Cortical Acoustic–Musical Predictor</p>
     </div>
     <p class="crumb">~/acoustic-encoding/web</p>
-    <nav class="models" role="tablist" aria-label="Model">
+    <nav class="tabs" role="tablist" aria-label="Page">
+      <button type="button" role="tab" id="tab-encoding" aria-controls="encoding-pane" aria-selected="true" data-tab="encoding">Encoding</button>
+      <button type="button" role="tab" id="tab-listen" aria-controls="listen-tab" aria-selected="false" data-tab="listen" tabindex="-1">Listen</button>
+      <button type="button" role="tab" id="tab-analysis" aria-controls="analysis-tab" aria-selected="false" data-tab="analysis" tabindex="-1">Analysis</button>
+    </nav>
+    <nav class="models" role="tablist" aria-label="Model" data-pane="encoding">
       <button role="tab" aria-selected="true" id="m-camp"><b>CAMP</b><span>68 hand-built features</span></button>
       <button role="tab" aria-selected="false" disabled title="Ridge model on MERT embeddings, fitted to the same listeners. Not fitted yet."><b>MERT</b><span>not fitted yet</span></button>
       <button role="tab" aria-selected="false" disabled title="Meta's TRIBE v2 brain-response model. Licence and output space still to check."><b>TRIBE v2</b><span>not connected yet</span></button>
@@ -229,7 +294,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
     </div>
   </header>
 
-  <aside class="listen panel" aria-label="Stimulus and display">
+  <aside class="listen panel" aria-label="Stimulus and display" data-pane="encoding" id="encoding-pane">
     <div>
       <h2>Your audio</h2>
       <label class="drop" id="drop" for="file">
@@ -329,7 +394,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
     </div>
   </main>
 
-  <section class="timeline" aria-label="Timeline">
+  <section class="timeline" aria-label="Timeline" data-pane="encoding">
     <button class="play" id="play" type="button" aria-label="Play">
       <svg viewBox="0 0 24 24" id="play-icon"><path d="M7 4.5v15l13-7.5z"/></svg>
     </button>
@@ -339,7 +404,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
     </div>
   </section>
 
-  <section class="metrics panel" aria-label="Metrics">
+  <section class="metrics panel" aria-label="Metrics" data-pane="encoding">
     <div class="metric">
       <div class="mhead"><h2>Rhythm on offer</h2><span class="mnum" id="beat-num">–</span></div>
       <canvas id="spec" aria-label="Spectrum of the sound's onset envelope around the playhead, 0.4 to 5 Hz"></canvas>
@@ -352,7 +417,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
     </div>
   </section>
 
-  <aside class="regions panel" aria-label="Regions">
+  <aside class="regions panel" aria-label="Regions" data-pane="encoding">
     <div>
       <h2>Regions</h2>
       <div class="rhead"><span>predicted now</span><span><span>−</span><span>+</span></span><span>Braak</span></div>
@@ -367,7 +432,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
     </div>
   </aside>
 
-  <footer class="notes">
+  <footer class="notes" data-pane="encoding">
     <div>
       <h3>What you are seeing</h3>
       <p>The audio is cut into 1.5 s scans and described by 68 features: 60 acoustic (spectrum, timbre, brightness, pitch class, loudness) and 8 musical (tempo, pulse clarity, onset rate, beat regularity, key clarity, mode, roughness, harmonic change). A linear model fitted to one listener's fMRI turns them into a response in every voxel: <span class="eq">ŷ(t) = Σ<sub>d</sub> z(x(t − d)) W<sub>d</sub></span>, summed over delays d of 1.5 to 7.5 s, because blood flow trails neural activity by seconds.</p>
@@ -385,6 +450,96 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
       <p>The model learned from 480 fifteen-second GTZAN excerpts (OpenNeuro ds003720); long songs, speech or unusual sounds are out of distribution. Braak stages are tau-PET regions from Pascoal et al. (2020, <i>Brain</i> 143:2818) mapped onto Harvard-Oxford labels; removing them simulates spatial vulnerability only, with no compensation, and is not a model of a patient.</p>
     </div>
   </footer>
+
+  <section class="ltab" id="listen-tab" data-pane="listen" role="tabpanel" aria-labelledby="tab-listen">
+    <aside class="lspk panel" aria-label="Speakers">
+      <div>
+        <h2>Speakers</h2>
+        <ol class="spk-list" id="spk-list"></ol>
+        <p class="hint">Drag a speaker in the room to move it; drag the floor to orbit. Up to 3 speakers.</p>
+        <button type="button" id="spk-add">+ add a speaker</button>
+      </div>
+      <div>
+        <h2>Load audio into <span id="lsrc-target">a speaker</span></h2>
+        <label class="drop" id="l-drop" for="l-file">
+          <b>Drop a song, or choose a file</b>
+          <span>The first 4 minutes are used. Nothing is uploaded.</span>
+          <input type="file" id="l-file" accept="audio/*">
+        </label>
+        <p class="upload-name" id="l-load-note"></p>
+        <form class="search" id="l-search" role="search">
+          <input type="search" id="l-q" placeholder="Search a song or artist" aria-label="Search songs for the selected speaker" autocomplete="off">
+          <button type="submit">Search</button>
+        </form>
+        <p class="search-note" id="l-search-note">30-second previews from Apple's public iTunes Search API.</p>
+        <ul class="results" id="l-results" hidden></ul>
+      </div>
+      <div class="lplay">
+        <button class="play" id="l-play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" id="l-play-icon"><path d="M7 4.5v15l13-7.5z"/></svg></button>
+        <div class="lclock" id="l-clock">0:00<small> / 0:00</small></div>
+      </div>
+      <p class="caption" id="l-state" role="status"></p>
+      <span class="stale" id="l-stale" hidden>stale: replay to update</span>
+      <p class="caption" id="l-l1"></p>
+    </aside>
+
+    <div class="lroom panel">
+      <h2>Room</h2>
+      <canvas id="room" aria-label="Room: the listener's head at the centre, facing away from you; speakers you can drag"></canvas>
+      <p class="caption"><span class="tag" data-kind="biology">biology</span>Free field, speakers at ear height. What reaches each ear is the speaker's colouration, the 1/r level and r/c delay of the air, and the shadow and delay of a spherical head (Brown and Duda 1998). The two traces over the head are the last 6 ms at each ear, on one scale.</p>
+    </div>
+
+    <div class="lbrain panel" id="l-brain">
+      <h2>Brain, two speeds</h2>
+      <!-- the page's brain (#stage) is moved here while Listen is open -->
+      <p class="caption"><span class="tag" data-kind="assumed">assumed</span>Green, at display rate: the ear model's cochlear channel energy laid along Heschl's gyrus, low frequencies anterolateral (tonotopy, Formisano et al. 2003), each hemisphere weighted <span id="l-contra">67%</span> toward the opposite ear (Woldorff et al. 1999). Both are mechanistic assumptions, not fits.<br><span class="tag" data-kind="data">data</span>Pink and blue, in 1.5 s steps: CAMP's predicted response for the room at play start, as a scanner would record it.</p>
+    </div>
+
+    <section class="lears panel" id="l-ears" aria-label="Ear readouts">
+      <div class="ear">
+        <div class="mhead"><h2>Left ear <span class="tag" data-kind="biology">biology</span></h2><span class="mnum" id="ear-l-spl">–<small> dB SPL</small></span></div>
+        <canvas id="coch-l" aria-label="Left ear cochleagram, last 3 seconds, low frequencies at the bottom"></canvas>
+        <div class="axis"><span>−3 s</span><span>32 channels, 50 Hz – 8 kHz</span><span id="ear-l-phon">– phon</span></div>
+      </div>
+      <div class="ear">
+        <h2>Between the ears <span class="tag" data-kind="biology">biology</span></h2>
+        <div class="sublabel">ITD, interaural time difference</div>
+        <div class="cue" id="ear-itd">—</div>
+        <div class="sublabel">ILD, interaural level difference</div>
+        <div class="cue" id="ear-ild">—</div>
+        <p class="mnote" id="l-lagnote" hidden></p>
+        <p class="mnote">Brainstem cues from the hair-cell output, per 50 ms window: ITD is the lag of the cross-correlation peak between the ears (median over channels), ILD the energy ratio (mean over channels).</p>
+      </div>
+      <div class="ear">
+        <div class="mhead"><h2>Right ear <span class="tag" data-kind="biology">biology</span></h2><span class="mnum" id="ear-r-spl">–<small> dB SPL</small></span></div>
+        <canvas id="coch-r" aria-label="Right ear cochleagram, last 3 seconds, low frequencies at the bottom"></canvas>
+        <div class="axis"><span>−3 s</span><span>32 channels, 50 Hz – 8 kHz</span><span id="ear-r-phon">– phon</span></div>
+      </div>
+    </section>
+
+    <footer class="notes lnotes">
+      <div>
+        <h3>Why the CAMP layer is slow <span class="tag" data-kind="data">data</span></h3>
+        <p>CAMP was fitted to fMRI, which measures blood flow. Blood flow trails neural activity by seconds and was sampled every 1.5 s, so the CAMP layer changes in 1.5 s steps and lags the sound by about <span id="l-lag">4.5</span> s. It is not millisecond processing. The green sensory layer is the ear model, at display rate.</p>
+      </div>
+      <div>
+        <h3>What reaches CAMP <span class="tag" data-kind="data">data</span></h3>
+        <p>The listeners heard every clip over headphones at one fixed level, so CAMP's weights hold no information about direction or loudness. Its input here is each speaker's filtered signal, mixed to mono before the head and RMS-normalized, as for a test stimulus. Location and level never reach CAMP; only the speaker type does, which is why changing it marks the CAMP layer stale. The CAMP layer is computed once per play.</p>
+      </div>
+      <div>
+        <h3>The ear <span class="tag" data-kind="biology">biology</span></h3>
+        <p>A 32-channel gammatone cochlea, hair cells and ISO 226 loudness, with ITD and ILD from the brainstem stage. Level is calibrated as <span id="l-cal">70 dB SPL at RMS 0.1</span> at the ear. What you hear is rendered by the same code the readouts come from.</p>
+      </div>
+      <div>
+        <h3>Resampling</h3>
+        <p>The page decodes and resamples audio with the browser's OfflineAudioContext; the paper's pipeline uses librosa. A song's page prediction can differ slightly from the paper's for that reason alone.</p>
+      </div>
+    </footer>
+  </section>
+
+  <section id="analysis-tab" data-pane="analysis" role="tabpanel" aria-labelledby="tab-analysis">
+    <!-- Task 10: readout, reasons and cortical maps after playback -->
+  </section>
 </div>
 
 <script type="importmap">
@@ -398,6 +553,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { SR, TR, prepare, extract } from "./features.js";
 import { loadBundle, predict } from "./model.js";
+import { EAR_SR } from "./ear-constants.js";
+import { createListen } from "./listen-ui.js";
 
 const $ = (s) => document.querySelector(s);
 const MAX_SEC = 240;
@@ -419,7 +576,7 @@ const state = {
   playing: false, offset: 0, startedAt: 0, source: null,
   view: "lateral", surface: "infl", timing: "scan", braak: 0, hover: null, selected: 0,
   cmap: "camp", glow: 1, spread: 1, under: "epi", cursor: null,
-  dirty: true, userMoved: false,
+  dirty: true, userMoved: false, tab: "encoding",
 };
 
 function status(text, kind = "busy") {
@@ -486,8 +643,8 @@ function renderCmapPicker() {
   document.querySelectorAll('input[name="cmap"]').forEach((el) => el.addEventListener("change", () => { state.cmap = el.value; buildLut(); state.dirty = true; }));
 }
 
-function updateTicks() {
-  const signed = CMAPS[state.cmap].signed, v = state.view === "slices" ? state.voxmax : state.vmax;
+function updateTicks(vOverride) {
+  const signed = CMAPS[state.cmap].signed, v = vOverride ?? (state.view === "slices" ? state.voxmax : state.vmax);
   $("#vmin").textContent = signed ? `−${v.toFixed(2)}` : "0";
   $("#vmid").textContent = signed ? "0" : (v / 2).toFixed(2);
   $("#vmax").textContent = `+${v.toFixed(2)}`;
@@ -577,19 +734,40 @@ async function loadProbe(id) {
   await setStimulus({ name: p.name, samples, buffer: buf, duration: samples.length / SR });
 }
 
-// Decode any audio the browser understands, resample to 22,050 Hz mono, run the model.
-async function loadAudio(name, bytes, label) {
-  const buf = await audio().decodeAudioData(bytes);
-  const dur = Math.min(buf.duration, MAX_SEC);
-  const off = new OfflineAudioContext(1, Math.ceil(dur * SR), SR);
+// An AudioBuffer (its first `dur` s) rendered to mono at `sr` with OfflineAudioContext.
+async function renderMono(buf, dur, sr) {
+  const off = new OfflineAudioContext(1, Math.ceil(dur * sr), sr);
   const src = off.createBufferSource();
   src.buffer = buf; src.connect(off.destination); src.start();
-  const samples = (await off.startRendering()).getChannelData(0).slice();
+  return (await off.startRendering()).getChannelData(0).slice();
+}
+// Mono Float32Array at rate `from` -> rate `to` (OfflineAudioContext; the paper's pipeline uses librosa).
+async function resample(x, from, to) {
+  const buf = new AudioBuffer({ length: x.length, numberOfChannels: 1, sampleRate: from });
+  buf.copyToChannel(x, 0);
+  return renderMono(buf, x.length / from, to);
+}
+// Decode any audio the browser understands, capped at MAX_SEC: mono at 22,050 Hz (CAMP) and at 44,100 Hz (the ear).
+async function decodeClip(bytes) {
+  const buf = await audio().decodeAudioData(bytes);
+  const dur = Math.min(buf.duration, MAX_SEC);
+  const [samples, samples44] = await Promise.all([renderMono(buf, dur, SR), renderMono(buf, dur, EAR_SR)]);
+  return { buf, samples, samples44, duration: dur, fullDuration: buf.duration };
+}
+// A test stimulus for the Listen tab: synthesized at 22,050 Hz, with its 44.1 kHz copy.
+async function probeClip(id) {
+  const p = PROBES.find((q) => q.id === id), y22 = synth(id);
+  return { name: p.name, y22, y44: await resample(y22, SR, EAR_SR), duration: y22.length / SR };
+}
+
+// Decode, run the model.
+async function loadAudio(name, bytes, label) {
+  const { buf, samples, samples44, duration: dur } = await decodeClip(bytes);
   document.querySelectorAll("[data-probe], [data-hit]").forEach((b) => b.setAttribute("aria-pressed", "false"));
   const note = $("#upload-name");
   note.hidden = false;
   note.textContent = label ?? `${name} · ${fmt(buf.duration)}${buf.duration > MAX_SEC ? ", first 4:00 analysed" : ""}`;
-  await setStimulus({ name, samples, buffer: buf, duration: dur });
+  await setStimulus({ name, samples, samples44, buffer: buf, duration: dur });
 }
 
 async function loadFile(file) {
@@ -606,24 +784,14 @@ async function loadFile(file) {
 const SEARCH_NOTE = "30-second previews from Apple's public iTunes Search API.";
 const LOCAL_NOTE = "Song search has to contact Apple, which pages on claude.ai are not allowed to do. Run the local copy instead: <code>python -m src.serve_web</code> in acoustic-encoding, then open <code>http://localhost:8000</code>.";
 
-$("#search").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = $("#q").value.trim(), note = $("#search-note"), list = $("#results");
-  if (!q) return;
-  note.textContent = "Searching";
-  let data;
-  try {
-    const r = await fetch(`https://itunes.apple.com/search?${new URLSearchParams({ term: q, media: "music", entity: "song", limit: "12" })}`);
-    if (!r.ok) throw new Error(`search returned ${r.status}`);
-    data = await r.json();
-  } catch {
-    note.innerHTML = LOCAL_NOTE;
-    list.hidden = true;
-    return;
-  }
-  const hits = (data.results || []).filter((h) => h.previewUrl);
-  if (!hits.length) { note.textContent = `No previews found for "${q}". Try the artist and song title.`; list.hidden = true; return; }
-  note.textContent = SEARCH_NOTE;
+// Song search, shared by the Encoding and Listen tabs. Throws when Apple cannot be reached.
+async function searchSongs(q) {
+  const r = await fetch(`https://itunes.apple.com/search?${new URLSearchParams({ term: q, media: "music", entity: "song", limit: "12" })}`);
+  if (!r.ok) throw new Error(`search returned ${r.status}`);
+  return ((await r.json()).results || []).filter((h) => h.previewUrl);
+}
+
+function renderHits(list, hits) {
   list.replaceChildren(...hits.map((h, i) => {
     const li = document.createElement("li"), b = document.createElement("button"), img = document.createElement("img");
     const text = document.createElement("span"), title = document.createElement("b"), sub = document.createElement("span");
@@ -634,6 +802,22 @@ $("#search").addEventListener("submit", async (e) => {
     return li;
   }));
   list.hidden = false;
+}
+
+$("#search").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("#q").value.trim(), note = $("#search-note"), list = $("#results");
+  if (!q) return;
+  note.textContent = "Searching";
+  let hits;
+  try { hits = await searchSongs(q); } catch {
+    note.innerHTML = LOCAL_NOTE;
+    list.hidden = true;
+    return;
+  }
+  if (!hits.length) { note.textContent = `No previews found for "${q}". Try the artist and song title.`; list.hidden = true; return; }
+  note.textContent = SEARCH_NOTE;
+  renderHits(list, hits);
   list.onclick = async (ev) => {
     const b = ev.target.closest("[data-hit]");
     if (!b) return;
@@ -751,6 +935,7 @@ async function loadSubject(sub) {
   if (m.regions[state.selected]?.column == null) state.selected = Math.max(firstLit, 0);
   renderRegions();
   if (state.stim?.features) { usePrediction(predict(state.stim.features, bundle)); status(null); }
+  listen?.onBundle(bundle);
 }
 
 // ------------------------------------------------------------------- scene
@@ -961,7 +1146,7 @@ function readColors() {
   cssCache = {};
   const cs = getComputedStyle(document.documentElement);
   const c = (n) => new THREE.Color(cs.getPropertyValue(n).trim());
-  colors = { gyrus: c("--gyrus"), sulcus: c("--sulcus"), lit: c("--lit"), hl: c("--hl"), ablated: c("--ablated") };
+  colors = { gyrus: c("--gyrus"), sulcus: c("--sulcus"), lit: c("--lit"), hl: c("--hl"), ablated: c("--ablated"), sense: c("--sense") };
   colors.css = Object.fromEntries(["--ink", "--ink-2", "--ink-3", "--rule", "--pos", "--neg", "--paper"].map((n) => [n, cs.getPropertyValue(n).trim()]));
   const paper = hexRGB(colors.css["--paper"]);
   compMat.uniforms.dark.value = 0.2126 * paper[0] + 0.7152 * paper[1] + 0.0722 * paper[2] < 0.5 ? 1 : 0;
@@ -1026,11 +1211,10 @@ function buildSpread() {
 }
 
 const frameBuf = {};
-function frameAt(t) {
-  const P = state.pred;
+function frameAt(t, P = state.pred, timing = state.timing) {
   if (!P) return null;
   const B = state.bundle, K = B.vertexIndex.length, R = B.nRegionCols, V = B.voxelIndex.length;
-  const tt = state.timing === "aligned" ? t + B.meta.peak_delay_s : t;
+  const tt = timing === "aligned" ? t + B.meta.peak_delay_s : t;
   const u = tt / TR - 0.5, k0 = Math.min(P.nTr - 1, Math.max(0, Math.floor(u))), k1 = Math.min(P.nTr - 1, k0 + 1);
   const w = u < 0 ? 0 : Math.min(1, Math.max(0, u - k0));
   const mix = (src, n, key) => {
@@ -1043,8 +1227,10 @@ function frameAt(t) {
            scan: Math.min(P.nTr, Math.max(1, Math.floor(tt / TR) + 1)) };
 }
 
-function paint(frame) {
-  const vals = frame?.values, vmax = state.vmax, Bs = state.braak, hover = state.hover, S = spread;
+// opts (Listen tab): vmax, braak and hover overrides, and `overlay`: a 0..1 weight per mesh vertex (the
+// sensory layer), drawn over the prediction in --sense.
+function paint(frame, { vmax = state.vmax, braak = state.braak, hover = state.hover, overlay = null } = {}) {
+  const vals = frame?.values, Bs = braak, S = spread, oc = colors.sense;
   if (S && vals) {
     for (let i = 0; i < S.dispV.length; i++) {
       let s = 0, ws = 0;
@@ -1078,6 +1264,14 @@ function paint(frame) {
               gr = lut[li] * k; gg = lut[li + 1] * k; gb = lut[li + 2] * k;
             }
           }
+        }
+      }
+      if (overlay) {
+        const w = overlay[g];
+        if (w > 0.02) {
+          const a = 0.9 * Math.min(1, w), k = a * a;
+          mixInto(oc, a);
+          gr = Math.max(gr, oc.r * k); gg = Math.max(gg, oc.g * k); gb = Math.max(gb, oc.b * k);
         }
       }
       arr[v * 3] = o[0]; arr[v * 3 + 1] = o[1]; arr[v * 3 + 2] = o[2];
@@ -1511,7 +1705,9 @@ function setPlayIcon() {
 
 $("#play").addEventListener("click", () => (state.playing ? stop(false) : play()));
 document.addEventListener("keydown", (e) => {
-  if (e.code === "Space" && !e.target.closest("input, select, button, li, textarea")) { e.preventDefault(); state.playing ? stop(false) : play(); }
+  if (e.code !== "Space" || e.target.closest("input, select, button, li, textarea")) return;
+  if (state.tab === "encoding") { e.preventDefault(); state.playing ? stop(false) : play(); }
+  else if (state.tab === "listen" && listen) { e.preventDefault(); listen.toggle(); }
 });
 
 // ---------------------------------------------------------------- controls
@@ -1582,6 +1778,46 @@ document.querySelectorAll('input[name="theme"]').forEach((el) => el.addEventList
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeChanged);
 new MutationObserver(themeChanged).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
+// -------------------------------------------------------------------- tabs
+
+// Encoding is the page as it was; Listen borrows its brain (#stage), Analysis is Task 10's.
+let listen = null;
+const stageHome = { parent: $("#stage").parentNode, next: $("#stage").nextSibling };
+async function setTab(tab) {
+  if (tab === state.tab) return;
+  if (state.tab === "encoding") stop(false);
+  if (state.tab === "listen") listen?.deactivate();
+  state.tab = tab;
+  $(".app").dataset.tab = tab;
+  document.querySelectorAll(".tabs [role=tab]").forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+  });
+  const stage = $("#stage");
+  if (tab === "listen") {
+    if (state.view === "slices") setView("lateral");
+    $("#l-brain h2").after(stage);
+    if (state.bundle) $("#l-lag").textContent = state.bundle.meta.peak_delay_s;
+    listen ??= createListen({
+      $, status, probes: PROBES, probeClip, resample, searchSongs, renderHits, localNote: LOCAL_NOTE,
+      decodeClip: async (bytes) => { const c = await decodeClip(bytes); return { y22: c.samples, y44: c.samples44, duration: c.duration, fullDuration: c.fullDuration }; },
+      analyse, predictWith: (f) => predict(f, state.bundle), mesh: () => mesh, bundle: () => state.bundle,
+    });
+    await listen.activate();
+  } else {
+    stageHome.parent.insertBefore(stage, stageHome.next);
+    updateTicks();
+  }
+  state.dirty = true;
+}
+document.querySelectorAll(".tabs [role=tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+$(".tabs").addEventListener("keydown", (e) => {
+  const tabs = [...document.querySelectorAll(".tabs [role=tab]")], i = tabs.indexOf(document.activeElement);
+  if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+  const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+  next.focus(); setTab(next.dataset.tab);
+});
+
 // -------------------------------------------------------------------- loop
 
 let lastShown = -1, moving = false;
@@ -1590,6 +1826,17 @@ function tick() {
   requestAnimationFrame(tick);
   controls.update();
   if (!mesh || !state.bundle) return;
+  if (state.tab === "listen") {               // the Listen tab's two-speed brain
+    const L = listen?.brainFrame();
+    if (L && (L.changed || state.dirty)) {
+      paint(L.pred ? frameAt(L.t, L.pred, "scan") : null, { vmax: L.vmax, braak: 0, hover: null, overlay: L.overlay });
+      updateTicks(L.vmax);
+      state.dirty = false; moving = true;
+    }
+    if (moving) { renderFrame(); moving = false; }
+    return;
+  }
+  if (state.tab !== "encoding") return;
   const sliced = state.view === "slices";
   if (state.dirty || state.playing) {
     let t = now();
