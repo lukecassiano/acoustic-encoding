@@ -407,3 +407,134 @@ export function listen(sources) {
   const { left, right } = renderBinaural(sources);
   return hear(left, right);
 }
+
+// ---------------------------------------------------------------- L1 summary (src/perception/levels.py)
+
+// A property of the summary, not of the ear model.
+export const MOD_LO_HZ = 0.5, MOD_HI_HZ = 20.0, MOD_ORDER = 2;
+export const L1_START_S = 7.5;
+export const MOD_FLOOR = 1e-12;
+export const L1_NAMES = [...Array.from({ length: N_CH }, (_, i) => `env_${String(i).padStart(2, "0")}`),
+                         ...Array.from({ length: N_CH }, (_, i) => `mod_${String(i).padStart(2, "0")}`),
+                         "phon_mean", "phon_p95"];
+
+// scipy.signal.butter(N, [lo, hi], btype="band", fs=fs, output="sos"): buttap -> lp2bp_zpk -> bilinear_zpk
+// -> zpk2sos(pairing="nearest"). Rows [b0 b1 b2 1 a1 a2]; the pole pair nearest the unit circle comes last
+// and takes the zeros nearest it (+1 pair), the gain sits in the first section.
+export function butterBandSos(N, lo, hi, fs) {
+  const fs2 = 4, warp = (f) => 4 * Math.tan(Math.PI * (2 * f / fs) / 2);  // design at fs = 2
+  const w0 = warp(lo), w1 = warp(hi), bw = w1 - w0, wo = Math.sqrt(w0 * w1);
+  const csqrt = ([re, im]) => { const m = Math.hypot(re, im), r = Math.sqrt((m + re) / 2); return [r, (im < 0 ? -1 : 1) * Math.sqrt((m - re) / 2)]; };
+  const lp = [];
+  for (let m = -N + 1; m < N; m += 2) { const ang = Math.PI * m / (2 * N); lp.push([-Math.cos(ang) * bw / 2, -Math.sin(ang) * bw / 2]); }
+  const pa = [];  // analog band-pass poles
+  for (const p of lp) {
+    const d = csqrt([p[0] * p[0] - p[1] * p[1] - wo * wo, 2 * p[0] * p[1]]);
+    pa.push([p[0] + d[0], p[1] + d[1]], [p[0] - d[0], p[1] - d[1]]);
+  }
+  let k = bw ** N;  // lp2bp: k * bw^degree
+  const pz = pa.map((q) => cdiv([fs2 + q[0], q[1]], [fs2 - q[0], -q[1]]));
+  const den = pa.reduce((acc, q) => cmul(acc, [fs2 - q[0], -q[1]]), [1, 0]);
+  k *= cdiv([fs2 ** N, 0], den)[0];  // bilinear gain: prod(fs2 - z) with N zeros at 0 -> fs2^N
+  // zeros: N at +1 (from z = 0) and N at -1 (degree padding). Poles: keep one of each conjugate pair.
+  const up = pz.filter((q) => q[1] > 0);
+  if (up.length * 2 !== pz.length) throw new Error("butterBandSos: expected complex-conjugate poles only");
+  const zeros = [...Array(N).fill(1), ...Array(N).fill(-1)];
+  const sos = [];
+  for (let s = up.length - 1; s >= 0; s--) {
+    let w = 0;  // "worst" pole: closest to the unit circle
+    for (let i = 1; i < up.length; i++) if (Math.abs(1 - Math.hypot(...up[i])) < Math.abs(1 - Math.hypot(...up[w]))) w = i;
+    const [pr, pi] = up.splice(w, 1)[0];
+    const take = () => {  // nearest remaining real zero (np.argmin: first on ties)
+      let zi = 0;
+      for (let i = 1; i < zeros.length; i++) if (Math.abs(zeros[i] - pr) < Math.abs(zeros[zi] - pr)) zi = i;
+      return zeros.splice(zi, 1)[0];
+    };
+    const z1 = take(), z2 = take();
+    sos[s] = Float64Array.of(1, -(z1 + z2), z1 * z2, 1, -2 * pr, pr * pr + pi * pi);
+  }
+  for (let i = 0; i < 3; i++) sos[0][i] *= k;
+  return sos;
+}
+
+// Steady-state biquad state for a unit step (scipy lfilter_zi): direct form II transposed.
+function biquadZi(s) {
+  const g = (s[0] + s[1] + s[2]) / (s[3] + s[4] + s[5]);
+  const z1 = s[2] - s[5] * g;
+  return [s[1] - s[4] * g + z1, z1];
+}
+
+// scipy sosfilt on a copy of x with per-section initial state scale[s] * zi[s] (zi from `zis`, scaled by `xs`).
+function sosfiltZi(sos, x, zis, xs) {
+  const y = Float64Array.from(x);
+  sos.forEach((s, i) => {
+    let z0 = zis[i][0] * xs, z1 = zis[i][1] * xs;
+    const b0 = s[0], b1 = s[1], b2 = s[2], a1 = s[4], a2 = s[5];
+    for (let n = 0; n < y.length; n++) {
+      const xn = y[n], yn = z0 + b0 * xn;
+      z0 = z1 + xn * b1 - yn * a1;
+      z1 = xn * b2 - yn * a2;
+      y[n] = yn;
+    }
+  });
+  return y;
+}
+
+// scipy.signal.sosfiltfilt defaults: odd padding of padlen = 3 * (2 * n_sections + 1 - min(#b2 == 0, #a2 == 0)),
+// initial state from sosfilt_zi (cascade-scaled), forward then backward.
+export function sosfiltfilt(sos, x) {
+  const n = x.length, ns = sos.length;
+  const nz = Math.min(sos.filter((s) => s[2] === 0).length, sos.filter((s) => s[5] === 0).length);
+  const padlen = 3 * (2 * ns + 1 - nz);
+  if (n <= padlen) throw new RangeError(`sosfiltfilt: input length ${n} must exceed padlen ${padlen}`);
+  const zis = [];
+  let scale = 1;
+  for (const s of sos) {
+    const z = biquadZi(s);
+    zis.push([z[0] * scale, z[1] * scale]);
+    scale *= (s[0] + s[1] + s[2]) / (s[3] + s[4] + s[5]);
+  }
+  const ext = new Float64Array(n + 2 * padlen);
+  for (let i = 0; i < padlen; i++) ext[i] = 2 * x[0] - x[padlen - i];
+  ext.set(x, padlen);
+  for (let i = 0; i < padlen; i++) ext[padlen + n + i] = 2 * x[n - 1] - x[n - 2 - i];
+  const fwd = sosfiltZi(sos, ext, zis, ext[0]);
+  fwd.reverse();
+  const bwd = sosfiltZi(sos, fwd, zis, fwd[0]);
+  bwd.reverse();
+  return bwd.slice(padlen, padlen + n);
+}
+
+const mean = (v) => { let s = 0; for (let i = 0; i < v.length; i++) s += v[i]; return s / v.length; };
+
+// Fraction of each envelope's mean power that sits in the 0.5-20 Hz band (levels._modulation_depth).
+function modulationDepth(env, sos) {
+  return env.map((row) => {
+    const band = sosfiltfilt(sos, row);
+    for (let i = 0; i < band.length; i++) band[i] *= band[i];
+    return mean(band) / Math.max(mean(row) ** 2, MOD_FLOOR);
+  });
+}
+
+// np.percentile(v, q), default linear interpolation.
+function percentile(v, q) {
+  const s = Float64Array.from(v).sort(), pos = (q / 100) * (s.length - 1), i = Math.floor(pos), f = pos - i;
+  return i + 1 < s.length ? s[i] + (s[i + 1] - s[i]) * f : s[i];
+}
+
+// The 66 L1 numbers (L1_NAMES order) from 10 ms frames: envEar = N_CH Float64Arrays, phonEar = Float64Array.
+// Per ear, frames from round(L1_START_S / FRAME_S) on: env means, modulation depth, phon mean and p95; then the
+// mean of the two ears.
+export function l1FromFrames(envL, envR, phonL, phonR) {
+  const start = roundHalfEven(L1_START_S / FRAME_S), sos = butterBandSos(MOD_ORDER, MOD_LO_HZ, MOD_HI_HZ, 1 / FRAME_S);
+  if (phonL.length <= start) throw new RangeError(`l1: ${phonL.length} frames, need more than ${start} (${L1_START_S} s)`);
+  const ear = (env, phon) => {
+    const e = env.map((r) => r.subarray(start)), p = phon.subarray(start);
+    return [...e.map(mean), ...modulationDepth(e, sos), mean(p), percentile(p, 95)];
+  };
+  const a = ear(envL, phonL), b = ear(envR, phonR);
+  return Float64Array.from(a, (v, i) => (v + b[i]) / 2);
+}
+
+export const l1Summary = (earOut) =>
+  l1FromFrames(earOut.left.env, earOut.right.env, earOut.left.loud.phon, earOut.right.loud.phon);

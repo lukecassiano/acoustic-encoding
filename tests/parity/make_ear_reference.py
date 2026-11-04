@@ -18,11 +18,12 @@ Usage:
 import json
 
 import numpy as np
-from scipy.signal import butter
+from scipy.signal import butter, sosfiltfilt
 
+from src.perception.levels import MOD_HI_HZ, MOD_LO_HZ, MOD_ORDER, l1
 from src.ear.brainstem import hear
 from src.ear.cochlea import erb_space, iso226_contour
-from src.ear.constants import CAL_DB_AT_RMS_0_1, EAR_SR, HC_LP_HZ, ISO226_PHON_REF
+from src.ear.constants import CAL_DB_AT_RMS_0_1, EAR_SR, FRAME_S, HC_LP_HZ, ISO226_PHON_REF
 from src.ear.room import Source, head_itd_s, render_binaural
 
 OUT = __import__("pathlib").Path(__file__).resolve().parents[2] / "data" / "parity" / "ear"
@@ -44,6 +45,20 @@ def tone_db(f, db, dur=1.0):
     return np.sqrt(2) * 0.1 * 10 ** ((db - CAL_DB_AT_RMS_0_1) / 20) * np.sin(2 * np.pi * f * t)
 
 
+def excerpt_like(seed=7, dur=20.0, rms=0.1, am_hz=2.0, depth=0.5):
+    """The readout's own configuration: seeded pink noise (1/f power) with a 2 Hz amplitude modulation."""
+    n = int(dur * EAR_SR)
+    spec = np.fft.rfft(np.random.default_rng(seed).standard_normal(n))
+    f = np.fft.rfftfreq(n, 1 / EAR_SR)
+    f[0] = f[1]
+    x = np.fft.irfft(spec / np.sqrt(f), n)
+    x *= 1 + depth * np.sin(2 * np.pi * am_hz * np.arange(n) / EAR_SR)
+    return x * rms / np.sqrt(np.mean(x ** 2))
+
+
+LITE = {"excerpt_like"}  # long fixtures: only the ear signals, env, phon and l1 are stored (bm/hc would be ~1 GB)
+
+
 def fixtures():
     yield "noise_front", [Source(noise(1), 0.0, 1.0, "studio")]
     yield "tone_left", [Source(tone(500), -90.0, 2.0, "laptop", -6.0)]
@@ -57,6 +72,7 @@ def fixtures():
     # 0.2 s of exact silence then noise: early windows NaN in every channel, later ones not (mixed NaN mask)
     burst = np.concatenate([np.zeros(EAR_SR // 5), noise(5, n=EAR_SR * 3 // 10)])
     yield "gap_burst", (burst, 0.5 * np.concatenate([np.zeros(10), burst[:-10]]))
+    yield "excerpt_like", [Source(excerpt_like(), 0.0, 1.0, "studio")]
 
 
 def save(name, a):
@@ -80,16 +96,21 @@ def main():
         save(f"{name}.left.f64", L)
         save(f"{name}.right.f64", R)
 
+        lite = name in LITE
         out = hear(L, R)
         for ear, co in (("left", out.left), ("right", out.right)):
-            for stage in ("bm", "hc", "env"):
+            for stage in ("env",) if lite else ("bm", "hc", "env"):
                 save(f"{name}.{ear}.{stage}.f64", getattr(co, stage))
-            for stage in ("sone", "phon", "specific"):
+            for stage in ("phon",) if lite else ("sone", "phon", "specific"):
                 save(f"{name}.{ear}.{stage}.f64", co.loud[stage])
-        for stage in ("itd_s", "ild_db", "prominence"):
-            save(f"{name}.{stage}.f64", out.cues[stage])
-        n_frames, n_win = out.left.env.shape[1], out.cues["itd_s"].shape[1]
-        meta.update(n_out=len(L), n_frames=n_frames, n_win=n_win, spl_db=list(out.spl_db))
+        if not lite:
+            for stage in ("itd_s", "ild_db", "prominence"):
+                save(f"{name}.{stage}.f64", out.cues[stage])
+        n_frames = out.left.env.shape[1]
+        n_win = out.cues["itd_s"].shape[1]
+        meta.update(n_out=len(L), n_frames=n_frames, n_win=n_win, spl_db=list(out.spl_db), lite=lite)
+        if len(L) / EAR_SR > 9.0:  # L1 summary (66 values) of the same render, as the readout computes it
+            save(f"{name}.l1.f64", l1(spec[0].signal))  # CONFIG = 0 deg, 1 m, studio: the fixture's own
         with open(OUT / f"{name}.json", "w") as f:
             json.dump(meta, f)
         manifest.append({"name": name, "kind": kind, "n": len(L)})
@@ -100,7 +121,12 @@ def main():
     save("cfs.f64", cfs)
     save("iso226_w.f64", 10 ** (-(iso226_contour(ISO226_PHON_REF, cfs) - ISO226_PHON_REF) / 10))
     b, a = butter(2, HC_LP_HZ / (EAR_SR / 2))
-    shared = {"hc_ba": {"sr": EAR_SR, "b": b.tolist(), "a": a.tolist()},
+    sos = butter(MOD_ORDER, [MOD_LO_HZ, MOD_HI_HZ], btype="band", fs=1 / FRAME_S, output="sos")
+    rng = np.random.default_rng(11)
+    mat = rng.standard_normal((4, 800)).cumsum(axis=1) + 3.0  # drifting, non-zero start: exercises odd padding and zi
+    save("sosfiltfilt.in.f64", mat)
+    save("sosfiltfilt.out.f64", sosfiltfilt(sos, mat, axis=1))
+    shared = {"mod_sos": sos.tolist(), "sosfiltfilt_shape": list(mat.shape), "hc_ba": {"sr": EAR_SR, "b": b.tolist(), "a": a.tolist()},
               "head_itd": [{"azimuth_deg": az, "itd_s": head_itd_s(az)} for az in HEAD_ITD_AZIMUTHS]}
     with open(OUT / "shared.json", "w") as f:
         json.dump(shared, f, indent=1)

@@ -9,9 +9,10 @@
 // render_binaural fixtures check the room stage first and then listen() end to end.
 
 import { readFileSync } from "node:fs";
-import { erbSpace, hcLowpass, hear, headItdS, isoWeights, listen, renderBinaural }
+import { butterBandSos, cochlea, erbSpace, hcLowpass, hear, headItdS, isoWeights, l1FromFrames, l1Summary, L1_NAMES,
+         listen, MOD_HI_HZ, MOD_LO_HZ, MOD_ORDER, renderBinaural, sosfiltfilt }
   from "../../web/ear.js";
-import { EAR_SR, N_CH, PHON_LOW_EPS, PHON_LOW_EXP, PHON_LOW_SCALE, PHON_REF } from "../../web/ear-constants.js";
+import { EAR_SR, FRAME_S, N_CH, PHON_LOW_EPS, PHON_LOW_EXP, PHON_LOW_SCALE, PHON_REF } from "../../web/ear-constants.js";
 
 const DIR = new URL("../../data/parity/ear/", import.meta.url);
 const TOL = 1e-6;
@@ -59,6 +60,14 @@ track("iso226_w", report("iso226_w", relErr(isoWeights(erbSpace()), f64("iso226_
   track("head_itd_s", report("head_itd_s", relErr(js, Float64Array.from(shared.head_itd.map((h) => h.itd_s)))));
 }
 {
+  const sos = butterBandSos(MOD_ORDER, MOD_LO_HZ, MOD_HI_HZ, 1 / FRAME_S);
+  track("mod_sos", report("mod_sos", relErr(sos.flatMap((r) => Array.from(r)), Float64Array.from(shared.mod_sos.flat()))));
+  const [rows, cols] = shared.sosfiltfilt_shape, m = f64("sosfiltfilt.in.f64"), py = f64("sosfiltfilt.out.f64");
+  const js = Array.from({ length: rows }, (_, i) => sosfiltfilt(sos, m.slice(i * cols, (i + 1) * cols)));
+  track("sosfiltfilt", report("sosfiltfilt", relErr(js, py)));
+  check("L1_NAMES", L1_NAMES.length === 66 && L1_NAMES[0] === "env_00" && L1_NAMES[32] === "mod_00" && L1_NAMES[65] === "phon_p95", "names");
+}
+{
   let msg = null;
   try { renderBinaural([]); } catch (e) { msg = e.message; }
   check("renderBinaural([])", msg !== null && !/RangeError|invalid array length/i.test(msg), `expected a clear Error, got ${msg}`);
@@ -83,6 +92,20 @@ for (const { name, kind } of manifest) {
     track("render", report("render right", relErr(right, pyR)));
   }
 
+  if (meta.lite) {  // long fixture: env, phon (pins long-signal gammatone drift) and the L1 summary only
+    const co = { left: cochlea(pyL, EAR_SR), right: cochlea(pyR, EAR_SR) };
+    for (const ear of ["left", "right"]) {
+      check(`${ear} n_frames`, co[ear].env[0].length === meta.n_frames, `${co[ear].env[0].length} vs ${meta.n_frames}`);
+      track("env_long", report(`${ear} env`, relErr(co[ear].env, f64(`${name}.${ear}.env.f64`))));
+      track("phon_long", report(`${ear} phon`, relErr(co[ear].loud.phon, f64(`${name}.${ear}.phon.f64`))));
+    }
+    const py = f64(`${name}.l1.f64`), js = l1Summary(co);
+    check("l1 length", js.length === 66 && py.length === 66, `${js.length}/${py.length}`);
+    track("l1", report("l1", relErr(js, py)));
+    track("l1", report("l1FromFrames", relErr(l1FromFrames(co.left.env, co.right.env, co.left.loud.phon, co.right.loud.phon), py)));
+    if (fail === before) console.log("  ok");
+    continue;
+  }
   const out = hear(pyL, pyR, EAR_SR);
   for (const ear of ["left", "right"]) {
     const co = out[ear];
