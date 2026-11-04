@@ -41,6 +41,22 @@ const tests = {
     assert.equal(RoomState.equals(a, r.snapshot()), false);
     assert.equal(RoomState.equals(a, JSON.parse(JSON.stringify(a))), true);
   },
+  moveClampsThroughTheModel() {
+    const r = new RoomState();
+    const sp = r.add({ x: 0, z: -1 });
+    assert.equal(r.move(sp.id, 3, -4), sp);
+    assert.equal(sp.x, 3); assert.equal(sp.z, -4);
+    r.move(sp.id, 30, -40);                                  // 50 m -> clamped to MAX_DIST along the same ray
+    assert.ok(Math.abs(Math.hypot(sp.x, sp.z) - 20) < 1e-12 && Math.abs(sp.x / sp.z - 30 / -40) < 1e-12);
+    r.move(sp.id, 0.03, 0.04);                               // 5 cm -> MIN_DIST
+    assert.ok(Math.abs(Math.hypot(sp.x, sp.z) - 0.1) < 1e-12 && sp.x > 0 && sp.z > 0);
+    r.move(sp.id, 0, 0);                                     // no direction: straight ahead at MIN_DIST
+    assert.equal(sp.x, 0); assert.equal(sp.z, -0.1);
+    assert.equal(r.move(999, 1, 1), null);
+    assert.throws(() => r.move(sp.id, NaN, 1));
+    // the stored position is the clamped one, so distanceM never has to clamp for a moved speaker
+    assert.equal(r.distanceM(sp), Math.hypot(sp.x, sp.z));
+  },
   toSourcesMatchesPython() {
     // Python azimuth: +90 is the LEFT ear leading (head_itd_s(+90) > 0, _ear_theta(left axis=+90)).
     // The room's +x (listener's right, +90 in azimuthDeg) must therefore map to Python -90.

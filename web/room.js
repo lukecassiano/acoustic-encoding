@@ -22,6 +22,19 @@ export class RoomState {
 
   remove(id) { this.speakers = this.speakers.filter((s) => s.id !== id); }
 
+  // Move a speaker on the floor plane; the distance from the head is clamped to [MIN_DIST, MAX_DIST]
+  // along the same ray (no direction at the origin: straight ahead). Returns the speaker, or null.
+  move(id, x, z) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("RoomState.move: non-finite position");
+    const sp = this.speakers.find((s) => s.id === id);
+    if (!sp) return null;
+    const d = Math.hypot(x, z);
+    if (d === 0) { sp.x = 0; sp.z = -MIN_DIST; return sp; }
+    const k = d < MIN_DIST ? MIN_DIST / d : d > MAX_DIST ? MAX_DIST / d : 1;
+    sp.x = x * k; sp.z = z * k;
+    return sp;
+  }
+
   azimuthDeg(sp) {
     let a = Math.atan2(sp.x, -sp.z) * 180 / Math.PI;   // 0 ahead, +90 at +x
     if (a <= -180) a += 360;
