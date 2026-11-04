@@ -192,25 +192,28 @@ export function gammatone(x, cfs, sr) {
 // dominate the cost otherwise, and the rotation drifts by only ~GT_RESYNC ulps before each resync.
 const GT_RESYNC = 128;
 
-export function gammatoneChannel(x, f, sr, o, st) {
+// t0 > 0 continues a stream: x is the block starting at absolute sample t0 and `st` carries the one-pole
+// state from the previous block (t0 === 0 starts fresh); the phasor schedule follows the absolute index.
+export function gammatoneChannel(x, f, sr, o, st, t0 = 0) {
   const p = gammatonePole(f, sr), g = 1 - p, n = x.length;
   const dth = -2 * Math.PI * f / sr, cd = Math.cos(dth), sd = Math.sin(dth);
-  st.fill(0);
+  if (t0 === 0) st.fill(0);
   let c = 1, s = 0;
-  for (let t = 0; t < n; t++) {
-    if (t % GT_RESYNC === 0) {
+  for (let u = 0; u < n; u++) {
+    const t = t0 + u;
+    if (u === 0 || t % GT_RESYNC === 0) {
       const th = -2 * Math.PI * f * t / sr;
       c = Math.cos(th); s = Math.sin(th);
     } else {
       const c1 = c * cd - s * sd;
       s = s * cd + c * sd; c = c1;
     }
-    let zr = x[t] * c, zi = x[t] * s;  // x e^{j th}
+    let zr = x[u] * c, zi = x[u] * s;  // x e^{j th}
     for (let k = 0; k < 2 * GT_ORDER; k += 2) {
       zr = st[k] = p * st[k] + g * zr;
       zi = st[k + 1] = p * st[k + 1] + g * zi;
     }
-    o[t] = 2 * (zr * c + zi * s);  // 2 Re(z e^{-j th})
+    o[u] = 2 * (zr * c + zi * s);  // 2 Re(z e^{-j th})
   }
   return o;
 }
@@ -253,14 +256,16 @@ export function butterLowpass(N, wn) {
 export const hcLowpass = (sr) => butterLowpass(2, HC_LP_HZ / (sr / 2));
 
 // Biquad (a[0] == 1) in scipy lfilter's direct form II transposed, in place on x.
-export function biquadDf2t([b0, b1, b2], [, a1, a2], x) {
-  let z0 = 0, z1 = 0;
+// `z` (optional [z0, z1]) carries the state across blocks.
+export function biquadDf2t([b0, b1, b2], [, a1, a2], x, z = null) {
+  let z0 = z ? z[0] : 0, z1 = z ? z[1] : 0;
   for (let n = 0; n < x.length; n++) {
     const xn = x[n], yn = z0 + b0 * xn;
     z0 = z1 + xn * b1 - yn * a1;
     z1 = xn * b2 - yn * a2;
     x[n] = yn;
   }
+  if (z) { z[0] = z0; z[1] = z1; }
   return x;
 }
 
@@ -293,8 +298,11 @@ export function frames(chs, sr, square = false) {
 
 // {sone, phon (n_frames), specific (N_CH rows of n_frames)} from basilar-membrane output.
 export function loudness(bm, sr) {
-  const w = isoWeights(erbSpace(bm.length));
-  const power = frames(bm, sr, true);
+  return loudnessFromPower(frames(bm, sr, true), isoWeights(erbSpace(bm.length)));
+}
+
+// Loudness from per-channel 10 ms mean-square frames `power` (N_CH rows) and iso226 weights `w`.
+export function loudnessFromPower(power, w) {
   const specific = power.map((row, i) => row.map((pw) => LOUD_K * (w[i] * pw) ** LOUD_EXP));
   const nf = specific.length ? specific[0].length : 0;
   const sone = new Float64Array(nf), phon = new Float64Array(nf);
