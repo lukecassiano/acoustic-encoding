@@ -10,6 +10,7 @@
 
 import { erbSpace, L1_NAMES } from "./ear.js";
 import { designRows } from "./model.js";
+import { RoomState } from "./room.js";
 
 export const TR_START = 5;           // 5 * 1.5 s = 7.5 s (levels.TR_START)
 export const MIN_CLIP_SEC = 9;       // levels.MIN_DURATION_S
@@ -344,4 +345,68 @@ export function readClip({ feats, l1, clipSec, readout, bundle, sources, rawLogR
     theory: theoryPredict(readout, l0FromFeatures(feats, rawLog), l1),
     notices: outOfEvidence(readout, x, sources, clipSec),
   };
+}
+
+
+// ------------------------------------------------------------------ Analysis tab view-model
+
+export const DEAM_SCALE = [1, 9];      // DEAM's 9-point valence and arousal ratings
+const GROUP_TAG = TAG;
+const num2 = (v) => `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}`;
+
+// "held-out R² valence 0.49 · arousal 0.46 (DEAM test songs)" for a {valence|arousal: {r2, r}} block.
+export function heldoutText(h) {
+  return `held-out R² valence ${num2(h.valence.r2)} · arousal ${num2(h.arousal.r2)} (DEAM test songs)`;
+}
+export const heldoutRText = (h) => `r valence ${num2(h.valence.r)} · arousal ${num2(h.arousal.r)}`;
+
+// Ear specs of the speakers that play in a frozen room (RoomState.snapshot; speakers without a source are
+// silent and do not count). An array is taken to be ear specs already.
+function specsOfSnapshot(snapshot) {
+  if (Array.isArray(snapshot)) return snapshot;
+  const r = new RoomState();
+  r.speakers = (snapshot?.speakers ?? []).map((s) => ({ ...s }));
+  const playing = Object.fromEntries(r.speakers.filter((s) => s.sourceId != null).map((s) => [s.sourceId, true]));
+  return r.toSources(playing).map(({ signal, ...spec }) => spec);
+}
+
+// What the Analysis panel shows for one clip and one listener (spec 7.2). x: pageFeatures output (null when
+// the clip is too short), l1: the 66 L1 values, snapshot: the room at play start, clipSec: clip length.
+// opts.clip: readClip's result for the same x (its reasons, theory, contributions and stability are reused);
+// opts.ctx ({ xbar, wRegion }): lets reasons be computed here when there is no clip; opts.roomChanged: the
+// room moved during playback (the readout scores the play-start room and says so).
+//   { status, greyed, notices, dot: {valence, arousal, offScale} | null, heldout, heldoutText, rText,
+//     intercept, bars: {rating: [{group, value, stable, frac, label, tag}]}, reasons: [{rating, text, tags,
+//     stable}], theory: {dot, heldout, heldoutText, rText, names} | null, roomNote }
+export function analysisModel(ro, x, l1, snapshot, clipSec, { clip = null, ctx = null, roomChanged = false } = {}) {
+  const out = {
+    status: "ok", heldout: ro.heldout, heldoutText: heldoutText(ro.heldout), rText: heldoutRText(ro.heldout),
+    intercept: ro.intercept, roomNote: roomChanged ? "scored at play start" : null,
+    greyed: false, notices: [], dot: null, bars: null, reasons: null, theory: null,
+  };
+  if (!(clipSec >= MIN_CLIP_SEC)) return { ...out, status: "too_short", greyed: true, notices: [NOTICE_SHORT] };
+  if (!x) throw new Error("analysisModel: x is required for a clip of at least MIN_CLIP_SEC");
+  out.notices = outOfEvidence(ro, x, specsOfSnapshot(snapshot), clipSec);
+  out.greyed = out.notices.length > 0;
+  const pred = clip?.prediction ?? predict(ro, x);
+  const [lo, hi] = DEAM_SCALE;
+  out.dot = { valence: pred.valence, arousal: pred.arousal,
+              offScale: { valence: !(pred.valence >= lo && pred.valence <= hi), arousal: !(pred.arousal >= lo && pred.arousal <= hi) } };
+  const con = clip?.contributions ?? contributions(ro, x), st = clip?.stability ?? stability(ro, x);
+  out.bars = Object.fromEntries(RATINGS.map((r) => [r, GROUPS.map((g) => ({
+    group: g, value: con[r][g], stable: st[r][g].stable, frac: st[r][g].frac,
+    label: st[r][g].stable ? "stable" : "shared", tag: GROUP_TAG[g],
+  }))]));
+  const rs = clip?.reasons ?? (ctx ? reasons(ro, x, l1, ctx) : null);
+  if (rs) out.reasons = RATINGS.map((r) => ({ rating: r, ...rs[r] }));
+  const th = clip?.theory;
+  if (th && ro.theory && RATINGS.every((r) => ro.theory[r]?.heldout && Number.isFinite(th[r]))) {
+    const h = Object.fromEntries(RATINGS.map((r) => [r, ro.theory[r].heldout]));
+    const value = (nm) => { const i = L1_NAMES.indexOf(nm); return i >= 0 && l1 ? l1[i] : undefined; };
+    out.theory = {
+      dot: { valence: th.valence, arousal: th.arousal }, heldout: h, heldoutText: heldoutText(h), rText: heldoutRText(h),
+      names: Object.fromEntries(RATINGS.map((r) => [r, ro.theory[r].names.map((nm) => featureLabel(nm, value(nm)))])),
+    };
+  }
+  return out;
 }

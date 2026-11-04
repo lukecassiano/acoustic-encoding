@@ -2,7 +2,7 @@
 //   node tests/web/readout_unit.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { contributions, featureLabel, GROUPS, NOTICE_SHORT, outOfEvidence, pageFeatures, predict, readClip, reasons,
+import { analysisModel, contributions, featureLabel, GROUPS, NOTICE_SETUP, NOTICE_SHORT, outOfEvidence, pageFeatures, predict, readClip, reasons,
          stability, topFeatures, xbarFromDesign } from "../../web/readout.js";
 import { L1_NAMES } from "../../web/ear.js";
 
@@ -162,6 +162,39 @@ test("topFeaturesAttributionAddsUpAndLabels", () => {
 test("xbarFromDesignMeansRowsFromTrStart", () => {
   const rows = Array.from({ length: 8 }, (_, t) => Float64Array.from([t, 2 * t]));
   assert.deepEqual(Array.from(xbarFromDesign(rows)), [6, 12]);
+});
+
+test("analysisGreyedOutOfEvidence", () => {
+  const ro = makeReadout();
+  ro.heldout = { valence: { r2: 0.494, r: 0.706 }, arousal: { r2: 0.4557, r: 0.678 } };
+  const at = (deg, extra = {}) => ({ speakers: [{ id: 1, x: Math.sin(deg * Math.PI / 180), z: -Math.cos(deg * Math.PI / 180),
+                                                  preset: "studio", gainDb: 0, sourceId: "probe:major", ...extra }] });
+  const off = analysisModel(ro, x0(), new Float64Array(66), at(45), 15);
+  assert.equal(off.status, "ok");
+  assert.equal(off.greyed, true);
+  assert.ok(off.notices.includes(NOTICE_SETUP), "a 45 deg speaker is outside the trained setup");
+  assert.equal(off.heldoutText, "held-out R² valence 0.49 · arousal 0.46 (DEAM test songs)");
+  const on = analysisModel(ro, x0(), new Float64Array(66), at(0), 15);
+  assert.equal(on.greyed, false);
+  assert.deepEqual(on.notices, []);
+  const p = predict(ro, x0());
+  const inScale = (v) => v >= 1 && v <= 9;
+  assert.deepEqual(on.dot, { valence: p.valence, arousal: p.arousal, offScale: { valence: !inScale(p.valence), arousal: !inScale(p.arousal) } });
+  assert.ok(on.dot.offScale.valence, "this synthetic readout predicts above the DEAM scale, and says so");
+  assert.equal(on.roomNote, null);
+  assert.equal(analysisModel(ro, x0(), new Float64Array(66), at(0), 15, { roomChanged: true }).roomNote, "scored at play start");
+  // speakers without a source are not played and do not count
+  assert.equal(analysisModel(ro, x0(), new Float64Array(66), { speakers: [...at(0).speakers, { ...at(60).speakers[0], id: 2, sourceId: null }] }, 15).greyed, false);
+  const short = analysisModel(ro, null, null, at(0), 8);
+  assert.equal(short.status, "too_short");
+  assert.equal(short.dot, null);
+  assert.deepEqual(short.notices, [NOTICE_SHORT]);
+  // contribution bars: three per rating, each marked stable or shared
+  const bars = on.bars.valence;
+  assert.deepEqual(bars.map((b) => b.group), GROUPS);
+  assert.ok(bars.every((b) => typeof b.stable === "boolean" && b.label === (b.stable ? "stable" : "shared")));
+  const c = contributions(ro, x0()).valence;
+  bars.forEach((b) => assert.equal(b.value, c[b.group]));
 });
 
 let fail = 0;
