@@ -139,7 +139,7 @@ export const erb = (f) => 24.7 * (4.37 * f / 1000 + 1);
 // n centre frequencies (Hz) equally spaced on the ERB-number scale between lo and hi (np.linspace).
 export function erbSpace(n = N_CH, lo = F_LO, hi = F_HI) {
   const e = (f) => 21.4 * Math.log10(4.37 * f / 1000 + 1);
-  const start = e(lo), stop = e(hi), step = (stop - start) / (n - 1);
+  const start = e(lo), stop = e(hi), step = n > 1 ? (stop - start) / (n - 1) : 0;  // n == 1: [lo], as numpy
   const out = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const v = n > 1 && i === n - 1 ? stop : i * step + start;
