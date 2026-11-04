@@ -37,7 +37,8 @@ Writes data/web/sub-XXX/
   epi_mean.u8        mean functional image (training run 1, N4), RAS order, 0-255
   epi_t1.u8          the participant's T1 resampled to the same grid
   check.json         one test clip's features and predictions, for the JS parity test
-and data/web/mesh/ (shared): pial / inflated coordinates, faces, sulcal depth, curvature.
+and data/web/mesh/ (shared): pial / inflated coordinates, faces, sulcal depth, curvature, and the
+flat map (export_flat: flat.f32, flat_faces.u32).
 
 Each run clears data/web/sub-XXX/ first, except the perception readout files (PRESERVE: readout.json,
 readout_boot.f32 and its .gz.b64.txt twin), which src.perception.export writes into the same folder.
@@ -47,6 +48,7 @@ checks the bundle fingerprint against results.json.
 
 Usage:
   python -m src.export_web --sub 001
+  python -m src.export_web --flat      # only data/web/mesh/flat*.{f32,u32} + meta.json's flat entry
 """
 
 import argparse
@@ -117,7 +119,7 @@ def load_mesh():
     fs = datasets.fetch_surf_fsaverage(MESH, data_dir=str(F.DATA / "nilearn"))
     mesh = {}
     for hemi in ("left", "right"):
-        for kind in ("pial", "white", "infl"):
+        for kind in ("pial", "white", "infl", "flat"):
             coords, faces = surface.load_surf_mesh(fs[f"{kind}_{hemi}"])
             mesh[f"{kind}_{hemi}"] = (np.asarray(coords, np.float32), np.asarray(faces, np.uint32))
         for kind in ("sulc", "curv"):
@@ -236,6 +238,42 @@ def export_mesh(mesh):
                                              "n_faces": 2 * len(mesh["pial_left"][1])}))
 
 
+FLAT_GAP_MM = 20.0  # flat map: space between the left patch's right edge and the right patch's left edge
+
+
+def export_flat(mesh=None, d=None):
+    """Flattened cortex for the Analysis tab's 2D map: nilearn's fsaverage6 flat patches (cut,
+    medial wall removed; z = 0 on the patch). Writes into d (default data/web/mesh):
+      flat.f32        (n_vertices, 2) x, y in mm, left hemisphere first; NaN for vertices off the patch
+                      (the ~3k medial-wall vertices per hemisphere no patch face uses)
+      flat_faces.u32  the patches' own cut faces, right-hemisphere indices offset by n_left
+    and adds flat: {n_faces} to d/meta.json. Each patch is seen from its lateral side (front outward,
+    dorsal up), so the left patch is shifted to end FLAT_GAP_MM / 2 left of 0 and the right one to
+    start FLAT_GAP_MM / 2 right of it."""
+    d = OUT / "mesh" if d is None else d
+    mesh = load_mesh() if mesh is None else mesh
+    xy, faces, n_left = [], [], len(mesh["flat_left"][0])
+    for h, hemi in enumerate(("left", "right")):
+        coords, f = mesh[f"flat_{hemi}"]
+        on = np.zeros(len(coords), bool)
+        on[f.ravel()] = True
+        assert np.allclose(coords[on, 2], 0), f"{hemi} flat patch is not flat"
+        p = np.full((len(coords), 2), np.nan, np.float32)
+        x = coords[on, 0]
+        p[on, 0] = x - x.max() - FLAT_GAP_MM / 2 if h == 0 else x - x.min() + FLAT_GAP_MM / 2
+        p[on, 1] = coords[on, 1]
+        xy.append(p)
+        faces.append(f + h * n_left)
+    faces = np.concatenate(faces).astype("<u4")
+    save(d, "flat.f32", np.concatenate(xy).astype("<f4"))
+    save(d, "flat_faces.u32", faces)
+    meta_path = d / "meta.json"
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    meta["flat"] = {"n_faces": int(len(faces))}
+    meta_path.write_text(json.dumps(meta))
+    return meta["flat"]
+
+
 def clear_subject_dir(sd):
     """Delete everything in sd except PRESERVE (the perception readout); returns the preserved names."""
     kept = []
@@ -270,6 +308,7 @@ def run(sub):
 
     mesh = load_mesh()
     export_mesh(mesh)
+    export_flat(mesh)
     M, verts = vertex_map(mesh, vox_mni, lit)
     half = lambda x: np.asarray(x, np.float16)
     W_vert = half((M @ np.asarray(W).T).T)  # (n_cols, K)
@@ -356,7 +395,12 @@ def run(sub):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sub", default="001")
-    run(ap.parse_args().sub)
+    ap.add_argument("--flat", action="store_true", help="only (re)write the flat map into data/web/mesh; no subject files")
+    a = ap.parse_args()
+    if a.flat:
+        print(f"flat map: {export_flat()['n_faces']} faces", flush=True)
+    else:
+        run(a.sub)
 
 
 if __name__ == "__main__":
