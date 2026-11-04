@@ -243,7 +243,63 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .cue { font: 600 18px/1.25 var(--font-display); }
 .lnotes { grid-area: lnotes; }
 .lnotes p + p { margin-top: 8px; }
-#analysis-tab { min-height: 200px; }
+
+/* ---- Analysis */
+.atab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+.ahead { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.ahead h2 { margin: 0; }
+.ahead select { min-width: 130px; }
+#a-scope { font: 11.5px var(--font-mono); color: var(--ink-3); }
+.afirst { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px 32px; align-items: start; }
+.aplane-svg { width: 100%; display: block; }
+.pl-frame { fill: var(--paper-2); stroke: var(--rule); }
+.pl-tick { stroke: var(--ink-3); }
+.pl-num { font: 10.5px var(--font-mono); fill: var(--ink-3); }
+.pl-axis { font: 11px var(--font-mono); fill: var(--ink-2); }
+.pl-mean { stroke: var(--ink-3); stroke-opacity: .45; stroke-dasharray: 3 3; }
+.pl-meanlab, .pl-dotlab { font: 10px var(--font-mono); fill: var(--ink-3); }
+.pl-dot { fill: var(--ink); }
+.pl-dot.greyed { fill: var(--ink-3); fill-opacity: .4; stroke: var(--ink-3); stroke-dasharray: 2 2; }
+.pl-theory { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
+.pl-theory.greyed { stroke: var(--ink-3); stroke-dasharray: 2 2; }
+.a-side { min-width: 0; }
+.a-nums { display: flex; gap: 32px; flex-wrap: wrap; }
+.a-num { display: grid; gap: 2px; }
+.a-num b { font: 800 60px/0.9 var(--font-display); font-variation-settings: "opsz" 144; font-variant-numeric: tabular-nums lining-nums; }
+.a-nums.small { margin-top: 8px; }
+.a-nums.small .a-num b { font-size: 30px; }
+.a-num.greyed b, .a-reason.greyed { color: var(--ink-3); }
+.a-held { margin: 12px 0 0; font: 500 13px var(--font-mono); }
+.a-r { margin: 2px 0 8px; font: 11.5px var(--font-mono); color: var(--ink-2); }
+.a-msg { margin: 0 0 8px; font: italic 18px/1.4 var(--font-display); max-width: 52ch; }
+.a-note { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper-2); font-size: 13px; color: var(--ink-2); max-width: 70ch; }
+.a-note p { margin: 0; }
+.a-note ul { margin: 4px 0 0; padding-left: 18px; }
+.a-note b { font: 500 12px var(--font-mono); color: var(--ink); }
+#a-reasons h2 { margin-bottom: 8px; }
+.a-reason { margin: 0 0 6px; font: 400 18px/1.45 var(--font-display); max-width: 72ch; }
+.a-reason .tag { margin-left: 2px; }
+#a-detail { border-top: 1px solid var(--rule); padding-top: 12px; }
+#a-detail > summary { cursor: pointer; font: 500 11px/1 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-2); padding: 4px 0; width: max-content; }
+#a-detail[open] > summary { margin-bottom: 14px; }
+.adetail { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 20px 36px; }
+.a-crating + .a-crating { margin-top: 12px; }
+.clist { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.clist li { display: grid; grid-template-columns: minmax(0, 1fr) 120px 52px 92px; gap: 10px; align-items: center; padding: 3px 0; font-size: 13px; }
+.clist .cval { font: 12px var(--font-mono); text-align: right; font-variant-numeric: tabular-nums; }
+.clist .cstab { font: 10.5px var(--font-mono); color: var(--ink-2); }
+.clist li.shared .cstab { color: var(--ink); font-weight: 500; }
+.clist li.shared .rbar i { opacity: .45; }
+.amaps { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px 32px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.abrain { display: grid; grid-template-rows: auto 420px auto; gap: 8px; min-width: 0; align-content: start; }
+.abrain .stage { grid-area: auto; min-height: 0; }
+.aflat { display: grid; gap: 8px; min-width: 0; align-content: start; }
+#a-flat { width: 100%; display: block; }
+.flat-lab { display: flex; justify-content: space-between; font: 10.5px var(--font-mono); color: var(--ink-3); }
+.app[data-tab="analysis"] .viewbar [data-view="slices"], .app[data-tab="analysis"] .viewbar .sep, .app[data-tab="analysis"] .stage .readout { display: none; }
+@media (max-width: 900px) {
+  .afirst, .adetail, .amaps { grid-template-columns: minmax(0, 1fr); }
+}
 
 @media (max-width: 1180px) {
   .ltab { grid-template-columns: 290px minmax(0, 1fr); grid-template-areas: "spk room" "spk brain" "ears ears" "lnotes lnotes"; }
@@ -539,8 +595,41 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
     </footer>
   </section>
 
-  <section id="analysis-tab" data-pane="analysis" role="tabpanel" aria-labelledby="tab-analysis">
-    <!-- Task 10: readout, reasons and cortical maps after playback -->
+  <section class="atab panel" id="analysis-tab" data-pane="analysis" role="tabpanel" aria-labelledby="tab-analysis">
+    <div class="ahead">
+      <h2>Perceived affect, predicted</h2>
+      <select id="a-sub" aria-label="Listener whose readout predicts"></select>
+      <span id="a-scope"></span>
+    </div>
+    <div class="afirst" id="a-first"></div>
+    <div id="a-reasons"></div>
+    <details id="a-detail" hidden>
+      <summary>Show detail</summary>
+      <div class="adetail">
+        <div>
+          <h2>Contribution per group <span class="tag" data-kind="data">data</span></h2>
+          <div id="a-contrib"></div>
+          <p class="caption">Each group's share is exact: <span class="eq">c<sub>g</sub> = w<sub>g</sub><sup>&#x22A4;</sup>(x<sub>g</sub> &minus; x&#x0304;<sub>g</sub>)</span>, its readout weights times how far this clip's values sit from the training songs' mean, in rating units; the shares plus the training mean give the dot. "Shared" marks a group whose rank or sign holds in fewer than 90% of 200 bootstrap refits: the arithmetic is exact, but how the credit divides between correlated groups is not settled by the data. The percentage is the share of refits that agree on both.</p>
+        </div>
+        <div>
+          <h2>Theory baseline</h2>
+          <div id="a-theory"></div>
+        </div>
+        <div class="amaps">
+          <div class="abrain panel" id="a-brain">
+            <h2>Time-averaged response, 3D <span class="tag" data-kind="data">data</span></h2>
+            <!-- the page's brain (#stage) is moved here while Analysis is open -->
+            <p class="caption" id="a-mapnote"></p>
+          </div>
+          <div class="aflat panel">
+            <h2>The same, flattened <span class="tag" data-kind="data">data</span></h2>
+            <div class="flat-lab"><span>left hemisphere &middot; front &larr;</span><span>&rarr; front &middot; right hemisphere</span></div>
+            <canvas id="a-flat" aria-label="Flattened cortex, both hemispheres seen from the side, coloured by the time-averaged predicted response"></canvas>
+            <p class="caption" id="a-flatnote">The fsaverage6 flat patches from nilearn, cut so the medial wall is removed: each hemisphere seen from its lateral side, top dorsal. The colours are the 3D surface's own, vertex for vertex; flattening distorts area, so read where, not how much.</p>
+          </div>
+        </div>
+      </div>
+    </details>
   </section>
 </div>
 
@@ -557,6 +646,7 @@ import { SR, TR, prepare, extract } from "./features.js";
 import { loadBundle, predict } from "./model.js";
 import { EAR_SR } from "./ear-constants.js";
 import { createListen } from "./listen-ui.js";
+import { createAnalysis } from "./analysis-ui.js";
 
 const $ = (s) => document.querySelector(s);
 const MAX_SEC = 240;
@@ -939,6 +1029,7 @@ async function loadSubject(sub) {
   renderRegions();
   if (state.stim?.features) { usePrediction(predict(state.stim.features, bundle)); status(null); }
   listen?.onBundle(bundle);
+  analysis?.onBundle(bundle);
 }
 
 // ------------------------------------------------------------------- scene
@@ -1761,6 +1852,7 @@ new ResizeObserver(() => {
 }).observe($("#wrap"));
 new ResizeObserver(sizeTimeline).observe(tl);
 new ResizeObserver(() => { state.dirty = true; }).observe($("#slices"));
+new ResizeObserver(() => { state.dirty = true; }).observe($("#a-flat"));
 new ResizeObserver(() => { specCache.t = -1; state.dirty = true; }).observe($(".metrics"));
 const themeChanged = () => { if (mesh) readColors(); renderCmapPicker(); specCache.t = -1; state.dirty = true; };
 
@@ -1783,8 +1875,9 @@ new MutationObserver(themeChanged).observe(document.documentElement, { attribute
 
 // -------------------------------------------------------------------- tabs
 
-// Encoding is the page as it was; Listen borrows its brain (#stage), Analysis is Task 10's.
-let listen = null;
+// Encoding is the page as it was; Listen and Analysis borrow its brain (#stage).
+let listen = null, analysis = null;
+document.addEventListener("camp:listen-run", () => analysis?.onRun());
 const stageHome = { parent: $("#stage").parentNode, next: $("#stage").nextSibling };
 async function setTab(tab) {
   if (tab === state.tab) return;
@@ -1806,6 +1899,16 @@ async function setTab(tab) {
       analyse, predictWith: (f) => predict(f, state.bundle), mesh: () => mesh, bundle: () => state.bundle,
     });
     await listen.activate();
+  } else if (tab === "analysis") {
+    if (state.view === "slices") setView("lateral");
+    $("#a-brain h2").after(stage);
+    analysis ??= createAnalysis({
+      $, get, run: () => listen?.run() ?? null, bundle: () => state.bundle, sub: () => state.sub,
+      subjects: () => [...$("#sub").options].map((o) => o.value), predictWith: (f) => predict(f, state.bundle),
+      setListener: (sub) => { $("#sub").value = sub; return loadSubject(sub).catch((err) => status(err.message, "error")); },
+      mesh: () => mesh, markDirty: () => { state.dirty = true; }, active: () => state.tab === "analysis",
+    });
+    analysis.activate();
   } else {
     stageHome.parent.insertBefore(stage, stageHome.next);
     updateTicks();
@@ -1836,6 +1939,17 @@ function tick() {
       state.dirty = false; moving = true;
     }
     if (moving) { renderFrame(); moving = false; }
+    return;
+  }
+  if (state.tab === "analysis") {            // the last play's time-averaged response, and the flat map
+    const A = analysis?.brainFrame();
+    if (A && analysis.open && (A.changed || state.dirty)) {
+      paint(A.frame, { vmax: A.vmax, braak: 0, hover: null });
+      updateTicks(A.vmax);
+      analysis.drawFlat(hemis.map((H) => ({ off: H.off, col: H.col.array })));
+      state.dirty = false; moving = true;
+    }
+    if (moving && analysis?.open) { renderFrame(); moving = false; }
     return;
   }
   if (state.tab !== "encoding") return;
