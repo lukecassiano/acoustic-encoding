@@ -41,7 +41,7 @@ from src.perception import levels, readout
 from src.perception.levels import CONFIG, L0_NAMES, L1_NAMES, SUBS, bundle_fingerprint, file_sha256, load_bundle
 from src.perception.run import RATINGS, deam_split, merge_ratings, page_features
 
-FREEZE = F.DATA.parent / "docs" / "superpowers" / "specs" / "2026-11-02-perception-freeze.md"
+FREEZE = F.DATA.parent / "docs" / "emotion-test-plan.md"
 N_BOOT = 200
 
 

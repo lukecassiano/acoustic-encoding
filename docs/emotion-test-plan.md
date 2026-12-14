@@ -3,7 +3,7 @@
 Status (2026-11-03): go-ahead signed (9bd4311); counts complete (DEAM a1e8342, PMEmo 0c2ae77); ratings read and the pre-registered run completed with code 758b24e. The sentences below describe the state at freezing.
 
 Date: 2026-11-02 (frozen on go-ahead)
-Spec: `docs/superpowers/specs/2026-11-02-perception-layer-design.md`, commit `70a13b5a411a4ba2c0e4deec38e3d23f10e19df1`
+Spec: `docs/superpowers/specs/2026-11-02-perception-layer-design.md`, commit `25bf34c8397fa38fc50065c39a012361369b02f4`
 Branch: `perception-1`. No ratings have been read. `src.deam.load_ratings` refuses until the final line below carries a go-ahead.
 
 ## Inclusion and grouping (`src/deam.py`)

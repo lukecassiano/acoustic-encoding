@@ -333,7 +333,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
       <h1 class="wordmark">CAMP</h1>
       <p class="expansion">Cortical Acoustic–Musical Predictor</p>
     </div>
-    <p class="crumb">~/acoustic-encoding/web</p>
+    <p class="crumb"><a href="https://github.com/lukecassiano/acoustic-encoding" style="color:inherit">~/acoustic-encoding</a></p>
     <nav class="tabs" role="tablist" aria-label="Page">
       <button type="button" role="tab" id="tab-encoding" aria-controls="encoding-pane" aria-selected="true" data-tab="encoding">Encoding</button>
       <button type="button" role="tab" id="tab-listen" aria-controls="listen-tab" aria-selected="false" data-tab="listen" tabindex="-1">Listen</button>
@@ -341,8 +341,8 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
     </nav>
     <nav class="models" role="tablist" aria-label="Model" data-pane="encoding">
       <button role="tab" aria-selected="true" id="m-camp"><b>CAMP</b><span>68 hand-built features</span></button>
-      <button role="tab" aria-selected="false" disabled title="Ridge model on MERT embeddings, fitted to the same listeners. Not fitted yet."><b>MERT</b><span>not fitted yet</span></button>
-      <button role="tab" aria-selected="false" disabled title="Meta's TRIBE v2 brain-response model. Licence and output space still to check."><b>TRIBE v2</b><span>not connected yet</span></button>
+      <button role="tab" aria-selected="false" disabled title="A learned music model, fitted to the same five listeners. In auditory cortex it explains 11.7% of held-out variance, CAMP 5.5%. It is too large to run in this page."><b>MERT</b><span>benchmark only</span></button>
+      <button role="tab" aria-selected="false" disabled title="Meta's TRIBE v2 brain-response model. Not connected yet."><b>TRIBE v2</b><span>not connected yet</span></button>
     </nav>
     <div class="seg theme" role="radiogroup" aria-label="Theme">
       <input type="radio" name="theme" id="th-auto" value="auto" checked><label for="th-auto">Auto</label>
@@ -382,22 +382,22 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
       <div class="sublabel">Glow</div>
       <div class="seg" role="radiogroup" aria-label="Glow">
         <input type="radio" name="glow" id="g-0" value="0"><label for="g-0">Off</label>
-        <input type="radio" name="glow" id="g-1" value="1" checked><label for="g-1">Soft</label>
-        <input type="radio" name="glow" id="g-2" value="2"><label for="g-2">Strong</label>
+        <input type="radio" name="glow" id="g-1" value="1"><label for="g-1">Soft</label>
+        <input type="radio" name="glow" id="g-2" value="2" checked><label for="g-2">Strong</label>
       </div>
       <div class="sublabel">Spot size</div>
       <div class="seg" role="radiogroup" aria-label="Spot size">
         <input type="radio" name="spread" id="p-0" value="0"><label for="p-0">Exact</label>
-        <input type="radio" name="spread" id="p-1" value="1" checked><label for="p-1">Larger</label>
-        <input type="radio" name="spread" id="p-2" value="2"><label for="p-2">Largest</label>
+        <input type="radio" name="spread" id="p-1" value="1"><label for="p-1">Larger</label>
+        <input type="radio" name="spread" id="p-2" value="2" checked><label for="p-2">Largest</label>
       </div>
       <span class="hint" id="spread-note"></span>
     </div>
     <div class="field">
       <h2>Surface and timing</h2>
       <div class="seg" role="radiogroup" aria-label="Surface">
-        <input type="radio" name="surf" id="s-infl" value="infl" checked><label for="s-infl">Inflated</label>
-        <input type="radio" name="surf" id="s-pial" value="pial"><label for="s-pial">Folded</label>
+        <input type="radio" name="surf" id="s-infl" value="infl"><label for="s-infl">Inflated</label>
+        <input type="radio" name="surf" id="s-pial" value="pial" checked><label for="s-pial">Folded</label>
       </div>
       <div class="seg" role="radiogroup" aria-label="Timing">
         <input type="radio" name="timing" id="t-scan" value="scan" checked><label for="t-scan">As scanned</label>
@@ -666,8 +666,8 @@ const getJSON = async (p) => JSON.parse(new TextDecoder().decode(await get(p)));
 const state = {
   sub: null, bundle: null, stim: null, pred: null, vmax: 1, rmax: 1, voxmax: 1, energy: null, voxEnergy: null,
   playing: false, offset: 0, startedAt: 0, source: null,
-  view: "lateral", surface: "infl", timing: "scan", braak: 0, hover: null, selected: 0,
-  cmap: "camp", glow: 1, spread: 1, under: "epi", cursor: null,
+  view: "lateral", surface: "pial", timing: "scan", braak: 0, hover: null, selected: 0,
+  cmap: "camp", glow: 2, spread: 2, under: "epi", cursor: null,
   dirty: true, userMoved: false, tab: "encoding",
 };
 
@@ -875,7 +875,7 @@ async function loadFile(file) {
 // ------------------------------------------------------------ song search
 
 const SEARCH_NOTE = "30-second previews from Apple's public iTunes Search API.";
-const LOCAL_NOTE = "Song search has to contact Apple, which pages on claude.ai are not allowed to do. Run the local copy instead: <code>python -m src.serve_web</code> in acoustic-encoding, then open <code>http://localhost:8000</code>.";
+const LOCAL_NOTE = "Song search can't reach Apple from here. Use your own audio file instead.";
 
 // Song search, shared by the Encoding and Listen tabs. Throws when Apple cannot be reached.
 async function searchSongs(q) {
@@ -1930,7 +1930,7 @@ controls.addEventListener("change", () => { moving = true; });
 function tick() {
   requestAnimationFrame(tick);
   controls.update();
-  if (!mesh || !state.bundle) return;
+  if (!mesh || !state.bundle || !state.texel) return;  // texel: not measured yet (e.g. opened in a background tab)
   if (state.tab === "listen") {               // the Listen tab's two-speed brain
     const L = listen?.brainFrame();
     if (L && (L.changed || state.dirty)) {

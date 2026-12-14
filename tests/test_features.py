@@ -11,6 +11,7 @@ right way. The same pairs are the reference stimuli for the browser port.
 import time
 
 import numpy as np
+import pytest
 
 from src import features as F
 
@@ -84,6 +85,7 @@ def test_jitter_breaks_the_beat():
     assert jittered["pulse_clarity"].mean() < steady["pulse_clarity"].mean()
 
 
+@pytest.mark.skipif(not F.GTZAN.exists(), reason="needs the GTZAN audio in data/gtzan")
 def test_real_clip_shapes():
     feats = F.extract(F.clip_audio("rock", 32, 4.48))
     assert feats["acoustic"].shape == (N_TR, len(F.FEATURE_NAMES["acoustic"]))

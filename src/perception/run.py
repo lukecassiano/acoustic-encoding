@@ -1,10 +1,10 @@
 """Pre-registered hypothesis run (Task 8): H1-H3 on DEAM, H4 on PMEmo, descriptive models.
 
-Everything follows docs/superpowers/specs/2026-11-02-perception-freeze.md (rulings R16-R23).
+Everything follows docs/emotion-test-plan.md (rulings R16-R23).
 One group-disjoint split is shared by every model and by Task 10 (export.py): readout.split on
 the artist groups of ALL songs in levels.npz (SEED), then unrated songs are dropped from train/test. PMEmo is never used for fitting, alpha selection or standardization.
 
-    python -m src.perception.run --freeze docs/superpowers/specs/2026-11-02-perception-freeze.md
+    python -m src.perception.run --freeze docs/emotion-test-plan.md
 
 Outputs data/perception/results.json (all numbers) and data/perception/results.md (tables only).
 

@@ -1,9 +1,7 @@
-"""Serve the CAMP interface locally, where it may reach Apple's iTunes Search API.
+"""Serve the CAMP website locally, from source.
 
-Pages on claude.ai cannot contact other sites, so song search only works in a
-local copy. This serves web/ at / and the exported bundle (data/web/) at /data/,
-the same layout the published artifact uses, and wraps index.html in the
-document skeleton the artifact host would add.
+Serves web/ at / and the exported model (data/web/) at /data/, the layout
+src.build_site writes for the public site, and gives index.html its document head.
 
 Usage:
   python -m src.serve_web            # http://localhost:8000
